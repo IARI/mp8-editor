@@ -1,0 +1,7 @@
+shamefullyHoist: true
+
+onlyBuiltDependencies:
+  - '@julusian/midi'
+  - electron
+  - electron-winstaller
+  - esbuild

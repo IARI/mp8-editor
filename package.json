@@ -1,0 +1,47 @@
+{
+  "name": "mp8-editor",
+  "version": "0.1.0",
+  "description": "Setup editor and librarian for the Kawai MP8 stage piano",
+  "main": "./out/main/index.js",
+  "private": true,
+  "license": "MIT",
+  "scripts": {
+    "format": "prettier --write .",
+    "lint": "eslint --cache .",
+    "test": "vitest run",
+    "typecheck:node": "tsc --noEmit -p tsconfig.node.json --composite false",
+    "typecheck:web": "vue-tsc --noEmit -p tsconfig.web.json --composite false",
+    "typecheck": "pnpm typecheck:node && pnpm typecheck:web",
+    "dev": "electron-vite dev --watch",
+    "start": "electron-vite preview",
+    "build": "pnpm typecheck && electron-vite build",
+    "build:win": "pnpm build && electron-builder --win"
+  },
+  "dependencies": {
+    "@electron-toolkit/preload": "^3.0.2",
+    "@electron-toolkit/utils": "^4.0.0",
+    "@julusian/midi": "^3.9.0",
+    "@pinia/colada": "^0.17.5",
+    "@vueuse/core": "^13.9.0",
+    "pinia": "^3.0.3",
+    "vue": "^3.5.24"
+  },
+  "devDependencies": {
+    "@electron-toolkit/eslint-config-prettier": "3.0.0",
+    "@electron-toolkit/eslint-config-ts": "^3.0.0",
+    "@electron-toolkit/tsconfig": "^1.0.1",
+    "@types/node": "^22.16.5",
+    "@vitejs/plugin-vue": "^6.0.7",
+    "electron": "43.0.0",
+    "electron-builder": "^26.15.3",
+    "electron-vite": "6.0.0-beta.1",
+    "eslint": "^9.31.0",
+    "eslint-plugin-vue": "^10.3.0",
+    "prettier": "^3.6.2",
+    "typescript": "^5.9.3",
+    "vite": "^8.1.2",
+    "vitest": "^4.1.9",
+    "vue-eslint-parser": "^10.2.0",
+    "vue-tsc": "^3.1.3"
+  }
+}

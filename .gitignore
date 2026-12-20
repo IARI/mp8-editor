@@ -1,0 +1,10 @@
+node_modules
+out
+dist
+.eslintcache
+*.log
+*.tsbuildinfo
+
+# personal instrument dumps (private data; tests skip without them)
+captures/
+*.syx
