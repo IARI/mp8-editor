@@ -1,121 +1,351 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-import { SECTIONS, isBlackKey, noteName, readField } from '@shared/mp8/layout'
+import { computed, reactive, ref } from 'vue'
+import { useElementSize } from '@vueuse/core'
+import {
+  GLOBAL_SECTION,
+  SECTIONS,
+  field,
+  isBlackKey,
+  noteName,
+  type SectionDef
+} from '@shared/mp8/layout'
 import { useSession } from '../stores/session'
+import { useUi } from '../stores/ui'
 import { zoneColor } from '../zoneColors'
 
+/**
+ * Interactive key-range map: one lane per zone, internal part on top (filled), MIDI out below
+ * (outlined). Drag a range's ends to change low/high, drag its middle to move it. With the link
+ * on, internal and MIDI out move together while their ranges match.
+ */
 const session = useSession()
+const ui = useUi()
 
 const LOW = 21
 const HIGH = 108
-const WHITE_W = 14
-const WHITE_H = 70
-const BLACK_W = 9
-const BLACK_H = 44
-const LANE_H = 13
-const LABEL_W = 92
+const LABEL_W = 78
+const KEYS_H = 50
+const BLACK_H = 31
+const LANE_H = 28
+const BAR_H = 11
+const GAP = 8
+const EDGE = 7
 
-function whiteIndex(n: number): number {
+const el = ref<HTMLElement | null>(null)
+const { width: boxW } = useElementSize(el)
+const width = computed(() => Math.max(600, boxW.value))
+const whiteCount = 52
+const whiteW = computed(() => (width.value - LABEL_W - 4) / whiteCount)
+const blackW = computed(() => whiteW.value * 0.62)
+
+const whiteIndex: number[] = []
+{
   let c = 0
-  for (let k = LOW; k < n; k++) if (!isBlackKey(k)) c++
-  return c
+  for (let n = 0; n <= 127; n++) {
+    whiteIndex[n] = c
+    if (n >= LOW && !isBlackKey(n)) c++
+  }
 }
-/** Left edge x of key n (black keys straddle the boundary between two whites). */
-function keyX(n: number): number {
-  return isBlackKey(n) ? whiteIndex(n) * WHITE_W - BLACK_W / 2 : whiteIndex(n) * WHITE_W
-}
-function keyW(n: number): number {
-  return isBlackKey(n) ? BLACK_W : WHITE_W
+const keyX = (n: number): number =>
+  LABEL_W +
+  (isBlackKey(n) ? whiteIndex[n] * whiteW.value - blackW.value / 2 : whiteIndex[n] * whiteW.value)
+const keyW = (n: number): number => (isBlackKey(n) ? blackW.value : whiteW.value)
+
+const allKeys = Array.from({ length: HIGH - LOW + 1 }, (_, i) => LOW + i)
+const whites = allKeys.filter((k) => !isBlackKey(k))
+const blacks = allKeys.filter((k) => isBlackKey(k))
+
+/** Note under an x coordinate (y decides whether black keys can be hit). */
+function noteAt(x: number, y = KEYS_H): number {
+  if (y < BLACK_H) for (const b of blacks) if (x >= keyX(b) && x < keyX(b) + blackW.value) return b
+  const wi = Math.floor((x - LABEL_W) / whiteW.value)
+  const n = whites[Math.max(0, Math.min(whites.length - 1, wi))]
+  return n
 }
 
-const keys = Array.from({ length: HIGH - LOW + 1 }, (_, i) => LOW + i)
-const whites = keys.filter((k) => !isBlackKey(k))
-const blacks = keys.filter((k) => isBlackKey(k))
-const width = whites.length * WHITE_W
+const height = KEYS_H + GAP + 4 * LANE_H + 4
 
-const field = (sectionIdx: number, key: string) =>
-  SECTIONS[sectionIdx].fields.find((f) => f.key === key)!
+const linked = reactive<Record<number, boolean>>({ 1: true, 2: true, 3: true, 4: true })
+
+const rec = computed(() => {
+  void session.rev
+  return session.working!
+})
+
+const at = (s: SectionDef, k: string): number => s.base + field(s, k).rel
+const get = (r: Uint8Array, s: SectionDef, k: string): number => r[at(s, k)]
+
+const selectedZone = computed(() => {
+  void session.rev
+  return rec.value[field(GLOBAL_SECTION, 'selectedZone').rel]
+})
+
+/** Ranges can reach past the keyboard (0-127); draw them to its edge. */
+const cl = (n: number): number => Math.max(LOW, Math.min(HIGH, n))
 
 const lanes = computed(() => {
-  void session.rev
-  const rec = session.working
+  const r = rec.value
   const ref = session.reference
-  if (!rec) return []
-  return SECTIONS.map((s, i) => {
-    const lo = readField(rec, s, field(i, 'keyLo'))
-    const hi = readField(rec, s, field(i, 'keyHi'))
-    const refLo = ref ? readField(ref, s, field(i, 'keyLo')) : lo
-    const refHi = ref ? readField(ref, s, field(i, 'keyHi')) : hi
-    const x = keyX(lo)
-    const on = readField(rec, s, field(i, 'on')) === 1
-    const refOn = ref ? readField(ref, s, field(i, 'on')) === 1 : on
-    return {
-      on,
-      id: s.id,
-      label: s.label.replace(' · ', ' '),
-      kind: s.kind,
-      color: zoneColor(s.zone),
-      x,
-      w: keyX(hi) + keyW(hi) - x,
-      text: `${noteName(lo)}–${noteName(hi)}${on ? '' : '  (off)'}`,
-      changed: lo !== refLo || hi !== refHi || on !== refOn,
-      y: WHITE_H + 10 + i * (LANE_H + 4)
-    }
+  return [1, 2, 3, 4].map((z) => {
+    const y = KEYS_H + GAP + (z - 1) * LANE_H
+    const parts = SECTIONS.filter((s) => s.zone === z).map((s) => {
+      const lo = get(r, s, 'keyLo')
+      const hi = get(r, s, 'keyHi')
+      const on = get(r, s, 'on') === 1
+      const refLo = ref ? get(ref, s, 'keyLo') : lo
+      const refHi = ref ? get(ref, s, 'keyHi') : hi
+      const by = s.kind === 'internal' ? y + 2 : y + 3 + BAR_H
+      return {
+        s,
+        lo,
+        hi,
+        on,
+        y: by,
+        x: keyX(cl(lo)),
+        w: keyX(cl(hi)) + keyW(cl(hi)) - keyX(cl(lo)),
+        changed: lo !== refLo || hi !== refHi,
+        ghost:
+          lo !== refLo || hi !== refHi
+            ? { x: keyX(cl(refLo)), w: keyX(cl(refHi)) + keyW(cl(refHi)) - keyX(cl(refLo)) }
+            : null,
+        text: `${noteName(lo)}–${noteName(hi)}`
+      }
+    })
+    return { z, y, color: zoneColor(z), parts }
   })
 })
-const height = WHITE_H + 10 + SECTIONS.length * (LANE_H + 4)
+
+// ------------------------------------------------------------ dragging
+
+interface Drag {
+  zone: number
+  sections: SectionDef[]
+  mode: 'lo' | 'hi' | 'move'
+  startNote: number
+  lo: number
+  hi: number
+  id: number
+}
+let drag: Drag | null = null
+const hoverNote = ref<number | null>(null)
+const dragging = ref<{ zone: number; text: string; x: number } | null>(null)
+
+function svgPoint(e: PointerEvent): { x: number; y: number } {
+  const r = (e.currentTarget as SVGElement).closest('svg')!.getBoundingClientRect()
+  return { x: e.clientX - r.left, y: e.clientY - r.top }
+}
+
+function onBarDown(e: PointerEvent, zone: number, s: SectionDef, x: number, w: number): void {
+  if (e.button !== 0) return
+  e.stopPropagation()
+  const p = svgPoint(e)
+  const lo = get(rec.value, s, 'keyLo')
+  const hi = get(rec.value, s, 'keyHi')
+  const mode = p.x - x < EDGE ? 'lo' : x + w - p.x < EDGE ? 'hi' : 'move'
+  const other = SECTIONS.find((o) => o.zone === zone && o !== s)!
+  const together =
+    linked[zone] !== e.altKey &&
+    get(rec.value, other, 'keyLo') === lo &&
+    get(rec.value, other, 'keyHi') === hi
+  drag = {
+    zone,
+    sections: together ? [s, other] : [s],
+    mode,
+    startNote: noteAt(p.x),
+    lo,
+    hi,
+    id: e.pointerId
+  }
+  ;(e.currentTarget as Element).setPointerCapture(e.pointerId)
+}
+
+function onMove(e: PointerEvent): void {
+  const p = svgPoint(e)
+  hoverNote.value = p.y < KEYS_H ? noteAt(p.x, p.y) : null
+  if (!drag) return
+  const n = noteAt(p.x)
+  let lo = drag.lo
+  let hi = drag.hi
+  if (drag.mode === 'lo') lo = Math.min(n, hi)
+  else if (drag.mode === 'hi') hi = Math.max(n, lo)
+  else {
+    // Ranges may extend past the 88 keys (0-127); never shift them by clamping alone.
+    const minD = Math.min(0, LOW - drag.lo)
+    const maxD = Math.max(0, HIGH - drag.hi)
+    const d = Math.max(minD, Math.min(maxD, n - drag.startNote))
+    lo = drag.lo + d
+    hi = drag.hi + d
+  }
+  const values: Record<number, number> = {}
+  for (const s of drag.sections) {
+    values[at(s, 'keyLo')] = lo
+    values[at(s, 'keyHi')] = hi
+  }
+  const what = drag.sections.length > 1 ? `Zone ${drag.zone}` : drag.sections[0].label
+  session.setBytes(
+    `${what} · Range → ${noteName(lo)}–${noteName(hi)}`,
+    values,
+    `kb:${drag.zone}:${drag.mode}`
+  )
+  dragging.value = { zone: drag.zone, text: `${noteName(lo)}–${noteName(hi)}`, x: p.x }
+}
+
+function onUp(): void {
+  drag = null
+  dragging.value = null
+}
+
+function onKeyClick(e: PointerEvent): void {
+  const p = svgPoint(e)
+  if (p.y > KEYS_H) return
+  const n = noteAt(p.x, p.y)
+  if (ui.noteTarget) ui.noteTarget.set(n)
+}
+
+function selectZone(z: number): void {
+  session.setField(GLOBAL_SECTION, field(GLOBAL_SECTION, 'selectedZone'), z - 1)
+}
+function toggle(s: SectionDef): void {
+  session.setField(s, field(s, 'on'), get(rec.value, s, 'on') ? 0 : 1)
+}
+
+const cursor = (e: PointerEvent, x: number, w: number): void => {
+  const p = svgPoint(e)
+  const t = e.currentTarget as SVGElement
+  t.style.cursor = p.x - x < EDGE || x + w - p.x < EDGE ? 'ew-resize' : 'grab'
+}
 </script>
 
 <template>
-  <svg class="keyboard" :viewBox="`${-LABEL_W} 0 ${width + LABEL_W + 4} ${height}`">
-    <g>
-      <rect
-        v-for="k in whites"
-        :key="k"
-        :x="keyX(k)"
-        y="0"
-        :width="WHITE_W - 1"
-        :height="WHITE_H"
-        rx="2"
-        class="white"
-      />
-      <text
-        v-for="k in whites.filter((n) => n % 12 === 0)"
-        :key="`l${k}`"
-        :x="keyX(k) + WHITE_W / 2 - 0.5"
-        :y="WHITE_H - 6"
-        class="key-label"
-      >
-        {{ noteName(k) }}
+  <div ref="el" class="keymap" :class="{ learning: !!ui.noteTarget }">
+    <svg
+      :width="width"
+      :height="height"
+      @pointermove="onMove"
+      @pointerup="onUp"
+      @pointerleave="hoverNote = null"
+    >
+      <!-- keys -->
+      <g @pointerdown="onKeyClick">
+        <rect
+          v-for="k in whites"
+          :key="k"
+          :x="keyX(k)"
+          y="0"
+          :width="whiteW - 1"
+          :height="KEYS_H"
+          rx="2"
+          class="white"
+          :class="{ hover: hoverNote === k, playing: ui.playing.has(k) }"
+        />
+        <text
+          v-for="k in whites.filter((n) => n % 12 === 0)"
+          :key="`l${k}`"
+          :x="keyX(k) + whiteW / 2"
+          :y="KEYS_H - 5"
+          class="key-label"
+        >
+          {{ noteName(k) }}
+        </text>
+        <rect
+          v-for="k in blacks"
+          :key="k"
+          :x="keyX(k)"
+          y="0"
+          :width="blackW"
+          :height="BLACK_H"
+          rx="1.5"
+          class="black"
+          :class="{ hover: hoverNote === k, playing: ui.playing.has(k) }"
+        />
+      </g>
+      <text v-if="hoverNote !== null" :x="4" :y="16" class="hover-note">
+        {{ noteName(hoverNote) }}
       </text>
-      <rect
-        v-for="k in blacks"
-        :key="k"
-        :x="keyX(k)"
-        y="0"
-        :width="BLACK_W"
-        :height="BLACK_H"
-        rx="1.5"
-        class="black"
-      />
-    </g>
-    <g v-for="lane in lanes" :key="lane.id" :class="{ 'lane-off': !lane.on }">
-      <text :x="-8" :y="lane.y + LANE_H - 3" class="lane-label">{{ lane.label }}</text>
-      <rect
-        :x="lane.x"
-        :y="lane.y"
-        :width="lane.w"
-        :height="LANE_H"
-        rx="3"
-        :fill="lane.kind === 'internal' ? lane.color : 'transparent'"
-        :stroke="lane.color"
-        :stroke-width="lane.kind === 'internal' ? 0 : 1.5"
-        :stroke-dasharray="lane.kind === 'external' ? '4 2' : undefined"
-        :class="{ changed: lane.changed }"
-      />
-      <text :x="lane.x + 5" :y="lane.y + LANE_H - 3" class="lane-text">
-        {{ lane.text }}{{ lane.changed ? '  •' : '' }}
-      </text>
-    </g>
-  </svg>
+      <text v-if="ui.noteTarget" :x="4" :y="34" class="learn-hint">click / play</text>
+
+      <!-- lanes -->
+      <g v-for="lane in lanes" :key="lane.z">
+        <rect
+          :x="0"
+          :y="lane.y"
+          :width="width"
+          :height="LANE_H"
+          class="lane-bg"
+          :class="{ selected: selectedZone === lane.z - 1 }"
+        />
+        <text
+          :x="8"
+          :y="lane.y + LANE_H / 2 + 4"
+          class="lane-label"
+          :fill="lane.color"
+          @click="selectZone(lane.z)"
+        >
+          Zone {{ lane.z }}
+        </text>
+        <text
+          :x="LABEL_W - 18"
+          :y="lane.y + LANE_H / 2 + 5"
+          class="link-icon"
+          :class="{ on: linked[lane.z] }"
+          @click="linked[lane.z] = !linked[lane.z]"
+        >
+          <title>
+            {{
+              linked[lane.z]
+                ? 'Linked: internal and MIDI out ranges move together while they match (Alt to override)'
+                : 'Unlinked: parts move separately'
+            }}
+          </title>
+          ⛓
+        </text>
+        <g v-for="p in lane.parts" :key="p.s.id" :class="{ 'part-off': !p.on }">
+          <rect
+            v-if="p.ghost"
+            :x="p.ghost.x"
+            :y="p.y"
+            :width="p.ghost.w"
+            :height="BAR_H"
+            rx="3"
+            class="ghost"
+          />
+          <rect
+            :x="p.x"
+            :y="p.y"
+            :width="Math.max(p.w, 4)"
+            :height="BAR_H"
+            rx="3"
+            class="bar"
+            :fill="p.s.kind === 'internal' ? lane.color : 'transparent'"
+            :stroke="lane.color"
+            :stroke-width="p.s.kind === 'internal' ? 0 : 1.5"
+            :stroke-dasharray="p.s.kind === 'external' ? '4 2' : undefined"
+            @pointerdown="(e) => onBarDown(e, lane.z, p.s, p.x, p.w)"
+            @pointermove="(e) => cursor(e, p.x, p.w)"
+            @dblclick="toggle(p.s)"
+          >
+            <title>
+              {{ p.s.label }} {{ p.text }}{{ p.on ? '' : ' (off)' }}. Drag the ends or the middle;
+              double-click toggles on/off.
+            </title>
+          </rect>
+          <rect :x="p.x" :y="p.y" :width="3" :height="BAR_H" class="handle" :fill="lane.color" />
+          <rect
+            :x="p.x + p.w - 3"
+            :y="p.y"
+            :width="3"
+            :height="BAR_H"
+            class="handle"
+            :fill="lane.color"
+          />
+          <text :x="p.x + 6" :y="p.y + BAR_H - 2" class="bar-text">
+            {{ p.s.kind === 'internal' ? 'INT' : 'MIDI' }} {{ p.text }}{{ p.on ? '' : ' · off' }}
+          </text>
+        </g>
+      </g>
+    </svg>
+    <div v-if="dragging" class="drag-tip" :style="{ left: dragging.x + 'px' }">
+      {{ dragging.text }}
+    </div>
+  </div>
 </template>

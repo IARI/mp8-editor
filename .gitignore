@@ -8,3 +8,5 @@ dist
 # personal instrument dumps (private data; tests skip without them)
 captures/
 *.syx
+.review/
+.idea/

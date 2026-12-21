@@ -12,7 +12,11 @@ export function useLibraryList() {
 }
 
 export function useLibraryDir() {
-  return useQuery({ key: keys.libraryDir, query: () => window.mp8.library.dir(), staleTime: Infinity })
+  return useQuery({
+    key: keys.libraryDir,
+    query: () => window.mp8.library.dir(),
+    staleTime: Infinity
+  })
 }
 
 export function useSaveDump() {

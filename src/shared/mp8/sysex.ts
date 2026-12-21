@@ -5,6 +5,11 @@
  *   Dump Current: F0 40 <ch> 20 00 0E <432 bytes>       F7   (439 bytes total)
  *   Dump All:     F0 40 <ch> 21 00 0E <256 x 432 bytes> F7   (110,599 bytes total)
  *
+ * Firmware 2.x adds "Dump All Sound", which reuses function 0x21 with a different body size:
+ *   Dump All Sound: F0 40 <ch> 21 00 0E <256 x 52 bytes> F7    (13,319 bytes total)
+ * Each 52-byte sound record starts with 02; bytes 8/9 are the bank/sound ID that this position
+ * in the panel's sound list plays. Setups store that ID, not the list position.
+ *
  * The MP8 does not answer any request message we know of, so reads are always started from the
  * panel (SYSTEM > Dump). Sending a Dump Current to the MP8 replaces its edit buffer (not the
  * stored setup) and the MP8 re-loads it immediately.
@@ -19,14 +24,19 @@ export const SETUP_COUNT = 256
 export const HEADER_SIZE = 6
 export const NAME_OFFSET = 2
 export const NAME_LENGTH = 14
+export const SOUND_RECORD_SIZE = 52
+export const SOUND_COUNT = 256
 
-export type DumpKind = 'current' | 'all'
+export type DumpKind = 'current' | 'all' | 'sounds'
 
 export interface ParsedDump {
   kind: DumpKind
   /** MIDI channel byte from the header (0 = channel 1). */
   channel: number
-  /** One record for a Dump Current, 256 records (slot order 1-1-A … 8-8-D) for a Dump All. */
+  /**
+   * One record for a Dump Current, 256 setup records (slot order 1-1-A … 8-8-D) for a Dump All,
+   * 256 sound records (52 bytes) for a Dump All Sound.
+   */
   records: Uint8Array[]
 }
 
@@ -59,9 +69,17 @@ export function parseDump(bytes: Uint8Array): ParsedDump {
       throw new DumpError(`Dump Current must hold ${RECORD_SIZE} bytes, got ${body.length}`)
     return { kind: 'current', channel, records: [body.slice()] }
   }
+  if (fn === FN_DUMP_ALL && body.length === SOUND_RECORD_SIZE * SOUND_COUNT) {
+    const records: Uint8Array[] = []
+    for (let i = 0; i < SOUND_COUNT; i++)
+      records.push(body.slice(i * SOUND_RECORD_SIZE, (i + 1) * SOUND_RECORD_SIZE))
+    return { kind: 'sounds', channel, records }
+  }
   if (fn === FN_DUMP_ALL) {
     if (body.length !== RECORD_SIZE * SETUP_COUNT)
-      throw new DumpError(`Dump All must hold ${RECORD_SIZE * SETUP_COUNT} bytes, got ${body.length}`)
+      throw new DumpError(
+        `Dump All must hold ${RECORD_SIZE * SETUP_COUNT} bytes, got ${body.length}`
+      )
     const records: Uint8Array[] = []
     for (let i = 0; i < SETUP_COUNT; i++)
       records.push(body.slice(i * RECORD_SIZE, (i + 1) * RECORD_SIZE))
@@ -100,7 +118,10 @@ export function getName(record: Uint8Array): string {
 }
 
 export function setName(record: Uint8Array, name: string): void {
-  const clean = name.replace(/[^\x20-\x7e]/g, '?').slice(0, NAME_LENGTH).padEnd(NAME_LENGTH, ' ')
+  const clean = name
+    .replace(/[^\x20-\x7e]/g, '?')
+    .slice(0, NAME_LENGTH)
+    .padEnd(NAME_LENGTH, ' ')
   for (let i = 0; i < NAME_LENGTH; i++) record[NAME_OFFSET + i] = clean.charCodeAt(i)
 }
 
@@ -113,6 +134,11 @@ export function slotLabel(index: number): string {
   const bank = Math.floor(index / 32) + 1
   const number = (Math.floor(index / 4) % 8) + 1
   return `${bank}-${number}-${'ABCD'[index % 4]}`
+}
+
+/** Seconds the MP8's MIDI link needs for `bytes` (31,250 baud, 10 bits per byte). */
+export function wireSeconds(bytes: number): number {
+  return (bytes * 10) / 31250
 }
 
 export function diffOffsets(a: Uint8Array, b: Uint8Array): number[] {

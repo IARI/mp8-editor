@@ -26,8 +26,8 @@ async function loadPortSettings(): Promise<{ input: string | null; output: strin
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({
-    width: 1440,
-    height: 900,
+    width: 1600,
+    height: 960,
     minWidth: 1024,
     minHeight: 640,
     show: false,
@@ -64,11 +64,22 @@ function registerIpc(): void {
     await writeFile(settingsFile, JSON.stringify({ input, output }))
     return midi.select(input, output)
   })
-  ipcMain.handle('midi:send', (_e, bytes: Uint8Array) => {
+  ipcMain.handle('midi:sendCurrent', async (_e, bytes: Uint8Array) => {
     // Only well-formed MP8 setup dumps may be sent; this keeps the app from ever transmitting
     // arbitrary SysEx to the instrument.
-    parseDump(bytes)
-    midi.send(bytes)
+    const dump = parseDump(bytes)
+    if (dump.kind !== 'current') throw new Error('Only a Dump Current can be sent here')
+    await midi.send(bytes, `Edit buffer: ${getName(dump.records[0])}`)
+  })
+  ipcMain.handle('midi:writeAll', async (_e, bytes: Uint8Array, label: string) => {
+    const dump = parseDump(bytes)
+    if (dump.kind !== 'all') throw new Error('writeAll needs a 256-setup Dump All')
+    if (midi.isBusy()) throw new Error('Another transfer is still running')
+    if (!midi.getStatus().output) throw new Error('The MP8 output port is not open')
+    // Keep the exact image before it goes out, so every write is reproducible.
+    const entry = await library.save(`WRITE_DumpAll_${label}`, bytes)
+    const ms = await midi.send(bytes, `Writing 256 setups (${label})`)
+    return { file: entry.file, ms }
   })
   ipcMain.handle('library:dir', () => library.dir)
   ipcMain.handle('library:list', () => library.list())
@@ -77,16 +88,23 @@ function registerIpc(): void {
     parseDump(bytes)
     return library.save(baseName, bytes)
   })
-  ipcMain.handle('library:reveal', (_e, file: string) => shell.showItemInFolder(library.pathOf(file)))
+  ipcMain.handle('library:reveal', (_e, file: string) =>
+    shell.showItemInFolder(library.pathOf(file))
+  )
 
   midi.on('status', (s) => broadcast('midi:status', s))
   midi.on('activity', (m) => broadcast('midi:activity', m))
+  midi.on('progress', (p) => broadcast('midi:progress', p))
   midi.on('sysex', async (bytes) => {
     if (!isMp8Dump(bytes)) return
     try {
       const dump = parseDump(bytes)
       const base =
-        dump.kind === 'all' ? 'DumpAll' : `DumpCurrent_${getName(dump.records[0]) || 'unnamed'}`
+        dump.kind === 'all'
+          ? 'DumpAll'
+          : dump.kind === 'sounds'
+            ? 'DumpAllSound'
+            : `DumpCurrent_${getName(dump.records[0]) || 'unnamed'}`
       const entry = await library.save(base, bytes)
       broadcast('midi:dump', { entry, bytes })
     } catch (e) {

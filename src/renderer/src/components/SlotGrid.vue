@@ -2,24 +2,21 @@
 import { computed, ref, watch } from 'vue'
 import { slotLabel } from '@shared/mp8/sysex'
 import { useSession } from '../stores/session'
+import { useUi } from '../stores/ui'
 
 const session = useSession()
+const ui = useUi()
 const bank = ref(1)
-const query = ref('')
 
-const activeIndex = computed(() =>
-  session.origin?.kind === 'slot' ? session.origin.index : session.referenceIndex
-)
+const activeIndex = computed(() => session.current?.slot ?? session.referenceIndex)
 watch(activeIndex, (i) => {
   if (i !== null && i !== undefined) bank.value = Math.floor(i / 32) + 1
 })
 
-const matches = computed(() => {
-  const q = query.value.trim().toLowerCase()
-  if (!q) return null
-  return session.storedNames
-    .map((name, index) => ({ name, index }))
-    .filter((s) => s.name.toLowerCase().includes(q))
+const bankPending = computed(() => {
+  const counts = Array(9).fill(0)
+  for (const s of session.pendingSlots) counts[Math.floor(s / 32) + 1]++
+  return counts
 })
 
 /** rows = setup number 1-8, columns = variation A-D */
@@ -27,7 +24,11 @@ const rows = computed(() =>
   Array.from({ length: 8 }, (_, n) =>
     Array.from({ length: 4 }, (_, v) => {
       const index = (bank.value - 1) * 32 + n * 4 + v
-      return { index, name: session.storedNames[index] ?? '' }
+      return {
+        index,
+        name: session.storedNames[index] ?? '',
+        pending: session.pendingSlots.has(index)
+      }
     })
   )
 )
@@ -37,28 +38,14 @@ const rows = computed(() =>
   <section class="panel slots">
     <div class="panel-head">
       <h3>Stored setups</h3>
-      <input v-model="query" class="search" placeholder="Search…" />
+      <button class="link small" title="Ctrl+P" @click="ui.dialog = 'quickOpen'">
+        Find… <kbd>Ctrl+P</kbd>
+      </button>
     </div>
 
     <p v-if="!session.stored" class="muted small">
-      Do a <b>Dump All</b> on the MP8 to see all 256 setups here.
+      Do a <b>Dump All Setup</b> on the MP8 (or click <b>Receive…</b>) to see all 256 setups here.
     </p>
-
-    <template v-else-if="matches">
-      <ul class="results">
-        <li v-for="m in matches" :key="m.index">
-          <button
-            class="slot"
-            :class="{ active: m.index === activeIndex }"
-            @click="session.openSlot(m.index)"
-          >
-            <span class="slot-label">{{ slotLabel(m.index) }}</span>
-            <span class="slot-name">{{ m.name }}</span>
-          </button>
-        </li>
-        <li v-if="!matches.length" class="muted small">No setup matches.</li>
-      </ul>
-    </template>
 
     <template v-else>
       <div class="banks">
@@ -69,7 +56,7 @@ const rows = computed(() =>
           :class="{ active: b === bank }"
           @click="bank = b"
         >
-          {{ b }}
+          {{ b }}<span v-if="bankPending[b]" class="dot" />
         </button>
       </div>
       <div class="grid">
@@ -81,8 +68,8 @@ const rows = computed(() =>
             v-for="cell in row"
             :key="cell.index"
             class="cell"
-            :class="{ active: cell.index === activeIndex }"
-            :title="`${slotLabel(cell.index)}  ${cell.name}`"
+            :class="{ active: cell.index === activeIndex, pending: cell.pending }"
+            :title="`${slotLabel(cell.index)}  ${cell.name}${cell.pending ? '  (changed, not written yet)' : ''}`"
             @click="session.openSlot(cell.index)"
           >
             {{ cell.name }}

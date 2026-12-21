@@ -13,9 +13,10 @@ import {
 import { SECTIONS, readField } from './layout'
 
 const captures = resolve(__dirname, '../../../captures')
-const haveCaptures = ['MP8-DumpAll-2026-12-20-original.syx', 'MP8-DumpCurrent-Afrika-2026-12-20.syx'].every((f) =>
-  existsSync(resolve(captures, f))
-)
+const haveCaptures = [
+  'MP8-DumpAll-2026-12-20-original.syx',
+  'MP8-DumpCurrent-Afrika-2026-12-20.syx'
+].every((f) => existsSync(resolve(captures, f)))
 const read = (f: string) =>
   haveCaptures ? new Uint8Array(readFileSync(resolve(captures, f))) : new Uint8Array()
 const all = read('MP8-DumpAll-2026-12-20-original.syx')
@@ -23,7 +24,11 @@ const cur = read('MP8-DumpCurrent-Afrika-2026-12-20.syx')
 
 const field = (rec: Uint8Array, sectionId: string, key: string) => {
   const s = SECTIONS.find((x) => x.id === sectionId)!
-  return readField(rec, s, s.fields.find((f) => f.key === key)!)
+  return readField(
+    rec,
+    s,
+    s.fields.find((f) => f.key === key)!
+  )
 }
 
 describe.skipIf(!haveCaptures)('MP8 SysEx codec on real dumps', () => {

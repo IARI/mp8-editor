@@ -39,7 +39,11 @@ describe.skipIf(!existsSync(allFile) || !existsSync(curFile))('Afrika -> Afrika 
     expect(r.conflicts.map((c) => c.offset)).toEqual([16])
     const on = (id: string) => {
       const s = SECTIONS.find((x) => x.id === id)!
-      return readField(r.record, s, s.fields.find((f) => f.key === 'on')!)
+      return readField(
+        r.record,
+        s,
+        s.fields.find((f) => f.key === 'on')!
+      )
     }
     expect([on('int1'), on('int2'), on('int3'), on('int4')]).toEqual([0, 0, 1, 1])
   })

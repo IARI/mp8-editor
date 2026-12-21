@@ -1,12 +1,18 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { GLOBAL_SPAN, SECTIONS, fieldAt, formatValue } from '@shared/mp8/layout'
 import { NAME_LENGTH, NAME_OFFSET } from '@shared/mp8/sysex'
 import { useSession } from '../stores/session'
+import { useUi } from '../stores/ui'
 import { zoneColor } from '../zoneColors'
 
 const session = useSession()
-const selected = ref<number | null>(null)
+const ui = useUi()
+const selected = ref<number | null>(ui.focusByte)
+watch(
+  () => ui.focusByte,
+  (b) => (selected.value = b)
+)
 const onlyChanged = ref(false)
 
 const groups = computed(() => [

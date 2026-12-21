@@ -1,13 +1,23 @@
 import { mkdir, readdir, readFile, stat, writeFile } from 'fs/promises'
 import { basename, join } from 'path'
-import type { LibraryEntry } from '../shared/api'
+import type { DumpSource, LibraryEntry } from '../shared/api'
 import { getName, parseDump } from '../shared/mp8/sysex'
+
+/** File name markers for dumps the app produced itself rather than received from the MP8. */
+const APP_MARKERS = /_(WRITE|SNAPSHOT|Edited)[_.]/i
+
+export function sourceOf(file: string): DumpSource {
+  return APP_MARKERS.test(file) ? 'app' : 'mp8'
+}
 
 /**
  * Every dump the MP8 sends is written to disk immediately, before anything else happens, so a
  * capture can never be lost. Files are never overwritten.
  */
 export class Library {
+  /** Parsed descriptions keyed by file name + mtime, so listing doesn't re-parse 110 KB files. */
+  private cache = new Map<string, LibraryEntry | null>()
+
   constructor(readonly dir: string) {}
 
   async init(): Promise<void> {
@@ -23,16 +33,27 @@ export class Library {
   private async describe(file: string, bytes?: Uint8Array): Promise<LibraryEntry | null> {
     const path = join(this.dir, file)
     try {
-      const data = bytes ?? new Uint8Array(await readFile(path))
-      const dump = parseDump(data)
       const s = await stat(path)
-      return {
-        file,
-        kind: dump.kind,
-        size: data.length,
-        mtime: s.mtimeMs,
-        name: dump.kind === 'current' ? getName(dump.records[0]) : undefined
+      const key = `${file}@${s.mtimeMs}`
+      if (!bytes && this.cache.has(key)) return this.cache.get(key)!
+      let entry: LibraryEntry | null = null
+      try {
+        const data = bytes ?? new Uint8Array(await readFile(path))
+        const dump = parseDump(data)
+        entry = {
+          file,
+          kind: dump.kind,
+          source: sourceOf(file),
+          size: data.length,
+          mtime: s.mtimeMs,
+          channel: dump.channel,
+          name: dump.kind === 'current' ? getName(dump.records[0]) : undefined
+        }
+      } catch {
+        entry = null
       }
+      this.cache.set(key, entry)
+      return entry
     } catch {
       return null
     }
@@ -41,9 +62,7 @@ export class Library {
   async list(): Promise<LibraryEntry[]> {
     const files = (await readdir(this.dir)).filter((f) => f.toLowerCase().endsWith('.syx'))
     const entries = await Promise.all(files.map((f) => this.describe(f)))
-    return entries
-      .filter((e): e is LibraryEntry => e !== null)
-      .sort((a, b) => b.mtime - a.mtime)
+    return entries.filter((e): e is LibraryEntry => e !== null).sort((a, b) => b.mtime - a.mtime)
   }
 
   async read(file: string): Promise<Uint8Array> {

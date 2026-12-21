@@ -1,43 +1,32 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { GLOBAL_SECTION, SECTIONS, readField } from '@shared/mp8/layout'
-import { buildCurrentDump, diffOffsets, slotLabel } from '@shared/mp8/sysex'
+import { computed } from 'vue'
+import { buildCurrentDump, slotLabel } from '@shared/mp8/sysex'
 import KeyboardMap from './KeyboardMap.vue'
-import SectionCard from './SectionCard.vue'
+import ZoneMatrix from './ZoneMatrix.vue'
 import HexView from './HexView.vue'
 import { useSession } from '../stores/session'
+import { useUi } from '../stores/ui'
 import { useSaveDump } from '../queries'
 
 const session = useSession()
+const ui = useUi()
 const { mutate: saveDump, isLoading: saving, data: savedEntry } = useSaveDump()
-const tab = ref<'zones' | 'bytes'>('zones')
 
-const changes = computed(() => {
-  void session.rev
-  return session.working && session.reference
-    ? diffOffsets(session.reference, session.working).length
-    : 0
-})
-
-const internal = SECTIONS.filter((s) => s.kind === 'internal')
-const external = SECTIONS.filter((s) => s.kind === 'external')
-
-const selField = GLOBAL_SECTION.fields.find((f) => f.key === 'selectedZone')!
-const selectedZone = computed(() => {
-  void session.rev
-  return session.working ? readField(session.working, GLOBAL_SECTION, selField) : 0
-})
-function onSelectedZone(e: Event): void {
-  session.setField(GLOBAL_SECTION, selField, Number((e.target as HTMLSelectElement).value))
-}
+const doc = computed(() => session.current!)
+const nameLen = computed(() => session.workingName.length)
+const nameChanged = computed(() => session.changes.some((c) => c.label === 'Name'))
 
 function onName(e: Event): void {
   session.setName((e.target as HTMLInputElement).value)
 }
+function onAssign(e: Event): void {
+  const v = (e.target as HTMLSelectElement).value
+  if (v !== '') session.assignToSlot(doc.value.key, Number(v))
+}
 
 function snapshot(): void {
   if (!session.working) return
-  saveDump({ name: `Edited_${session.workingName}`, bytes: buildCurrentDump(session.working) })
+  saveDump({ name: `SNAPSHOT_${session.workingName}`, bytes: buildCurrentDump(session.working) })
 }
 </script>
 
@@ -45,75 +34,69 @@ function snapshot(): void {
   <div class="editor">
     <div class="editor-head">
       <div class="title-block">
-        <input
-          class="name-input"
-          :value="session.workingName"
-          maxlength="14"
-          spellcheck="false"
-          title="Setup name (14 characters)"
-          @change="onName"
-        />
-        <div class="muted small">
-          {{ session.originLabel }}
-          <template v-if="session.referenceIndex !== null">
-            · compared with stored <b>{{ slotLabel(session.referenceIndex) }}</b>
-            <template v-if="changes"> · {{ changes }} bytes differ</template>
-            <template v-else> · identical</template>
-          </template>
-          <template v-else> · no stored setup with this name to compare with</template>
+        <span v-if="doc.slot !== null" class="slot-badge">{{ slotLabel(doc.slot) }}</span>
+        <span
+          v-else
+          class="slot-badge capture"
+          title="Received from the MP8; no stored setup has this name"
+          >capture</span
+        >
+        <div class="name-wrap" :class="{ changed: nameChanged }">
+          <input
+            class="name-input"
+            :value="session.workingName"
+            maxlength="14"
+            spellcheck="false"
+            title="Setup name (14 characters, plain ASCII)"
+            @change="onName"
+          />
+          <span class="name-count">{{ nameLen }}/14</span>
         </div>
+        <span v-if="session.changes.length" class="badge"
+          >{{ session.changes.length }} changed</span
+        >
+        <span v-else class="muted small">matches the stored setup</span>
       </div>
+
       <div class="head-actions">
-        <label class="muted small sel-zone" :title="selField.hint">
-          Selected zone
-          <select :value="selectedZone" @change="onSelectedZone">
-            <option v-for="z in 4" :key="z" :value="z - 1">Zone {{ z }}</option>
+        <label v-if="doc.slot === null && session.stored" class="small muted">
+          Put into slot
+          <select @change="onAssign">
+            <option value="">choose…</option>
+            <option v-for="(n, i) in session.storedNames" :key="i" :value="i">
+              {{ slotLabel(i) }} {{ n }}
+            </option>
           </select>
         </label>
-        <button
-          class="btn"
-          :disabled="!changes"
-          title="Discard all edits and go back to the stored version"
-          @click="session.revertToReference()"
-        >
-          Revert to stored
-        </button>
+        <label class="toggle small" title="Show only rows with changes">
+          <input v-model="ui.diffOnly" type="checkbox" />
+          <span>Changes only</span>
+        </label>
+        <div class="seg">
+          <button :class="{ active: ui.tab === 'matrix' }" @click="ui.tab = 'matrix'">Zones</button>
+          <button :class="{ active: ui.tab === 'bytes' }" @click="ui.tab = 'bytes'">
+            Raw bytes
+          </button>
+        </div>
         <button
           class="btn"
           :disabled="saving"
-          title="Save this version as a .syx file in the capture library"
+          title="Save this version as a .syx file in the history"
           @click="snapshot"
         >
           Save snapshot
         </button>
       </div>
     </div>
-
-    <div class="store-hint">
-      <b>To keep your edits on the MP8:</b> send them, then press <b>STORE</b> on the MP8 and
-      choose
-      <b>{{ session.referenceIndex !== null ? slotLabel(session.referenceIndex) : 'a slot' }}</b
-      >. Sending only changes the edit buffer; switching setups or powering off discards it.
-      <span v-if="savedEntry" class="muted"> · Snapshot saved as {{ savedEntry.file }}</span>
+    <div v-if="savedEntry" class="muted small saved-note">
+      Snapshot saved as {{ savedEntry.file }}
     </div>
 
-    <KeyboardMap />
-
-    <nav class="tabs">
-      <button :class="{ active: tab === 'zones' }" @click="tab = 'zones'">Zones</button>
-      <button :class="{ active: tab === 'bytes' }" @click="tab = 'bytes'">Raw bytes</button>
-    </nav>
-
-    <div v-if="tab === 'zones'" class="zones">
-      <div class="zone-col">
-        <h3 class="col-title">Internal sounds</h3>
-        <SectionCard v-for="s in internal" :key="s.id" :section="s" />
-      </div>
-      <div class="zone-col">
-        <h3 class="col-title">MIDI out</h3>
-        <SectionCard v-for="s in external" :key="s.id" :section="s" />
-      </div>
+    <div class="keymap-sticky">
+      <KeyboardMap />
     </div>
+
+    <ZoneMatrix v-if="ui.tab === 'matrix'" />
     <HexView v-else />
   </div>
 </template>

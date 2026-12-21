@@ -1,11 +1,14 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { useMidiStatus, useLibraryDir } from '../queries'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useMidiStatus } from '../queries'
 import { useSession } from '../stores/session'
+import { useTransfer } from '../stores/transfer'
+import { useUi } from '../stores/ui'
 
 const status = useMidiStatus()
 const session = useSession()
-const { data: libraryDir } = useLibraryDir()
+const transfer = useTransfer()
+const ui = useUi()
 
 const activity = ref(false)
 let activityTimer: ReturnType<typeof setTimeout> | undefined
@@ -34,9 +37,23 @@ async function applyPorts(): Promise<void> {
 
 const connectionLabel = computed(() => {
   const s = status.value
-  if (s.connected) return `MP8 connected · ${s.input}`
+  if (s.connected) return 'MP8 connected'
   if (s.input || s.output) return 'MP8 partly connected'
   return 'MP8 not found'
+})
+
+const busy = computed(() => session.writing || !!transfer.send)
+const undoLabel = computed(() => session.undoStack.at(-1)?.label)
+const redoLabel = computed(() => session.redoStack.at(-1)?.label)
+
+const flashVisible = ref(false)
+let flashTimer: ReturnType<typeof setTimeout> | undefined
+const flash = computed(() => transfer.flash)
+watch(flash, (f) => {
+  if (!f) return
+  flashVisible.value = true
+  clearTimeout(flashTimer)
+  flashTimer = setTimeout(() => (flashVisible.value = false), 3500)
 })
 </script>
 
@@ -51,13 +68,24 @@ const connectionLabel = computed(() => {
       <button
         class="pill"
         :class="{ ok: status.connected, bad: !status.connected }"
-        title="Choose MIDI ports"
+        :title="`In: ${status.input ?? '—'} · Out: ${status.output ?? '—'}. Click to choose ports.`"
         @click="openPorts"
       >
         <span class="led" :class="{ on: activity }" />
         {{ connectionLabel }}
       </button>
-      <span v-if="status.error" class="error">{{ status.error }}</span>
+      <span
+        v-if="session.bufferState"
+        class="buffer"
+        :class="{ sync: session.bufferState.inSync }"
+        title="What the MP8's edit buffer holds (the sound you hear)"
+      >
+        MP8 plays: <b>{{ session.bufferState.name }}</b>
+        <template v-if="session.bufferState.inSync"> · in sync</template>
+        <template v-else> · not sent yet</template>
+      </span>
+      <span v-if="status.error" class="error small">{{ status.error }}</span>
+      <span v-if="session.sendError" class="error small">{{ session.sendError }}</span>
 
       <div v-if="showPorts" class="popover">
         <label>
@@ -79,26 +107,73 @@ const connectionLabel = computed(() => {
     </div>
 
     <div class="topbar-right">
-      <label class="toggle" title="Send every change to the MP8 immediately">
+      <button
+        class="icon-btn big"
+        :disabled="!session.undoStack.length"
+        :title="undoLabel ? `Undo: ${undoLabel} (Ctrl+Z)` : 'Nothing to undo'"
+        @click="session.undo()"
+      >
+        ↶
+      </button>
+      <button
+        class="icon-btn big"
+        :disabled="!session.redoStack.length"
+        :title="redoLabel ? `Redo: ${redoLabel} (Ctrl+Y)` : 'Nothing to redo'"
+        @click="session.redo()"
+      >
+        ↷
+      </button>
+      <span class="divider" />
+      <button
+        class="btn"
+        :disabled="busy"
+        title="Get setups from the MP8"
+        @click="ui.dialog = 'receive'"
+      >
+        Receive…
+      </button>
+      <label class="toggle" title="Send every change to the MP8's edit buffer while you edit">
         <input v-model="session.live" type="checkbox" />
         <span>Live</span>
       </label>
       <button
-        class="btn primary"
-        :disabled="!session.working || !status.output || session.sending"
-        title="Load this setup into the MP8's edit buffer (does not overwrite a stored setup)"
+        class="btn"
+        :disabled="!session.working || !status.output || busy"
+        title="Load this setup into the MP8's edit buffer (does not store it)"
         @click="session.sendNow()"
       >
-        Send to MP8
+        Send
       </button>
-      <span class="muted small" :title="libraryDir ?? ''">
-        <template v-if="session.sendError"
-          ><span class="error">{{ session.sendError }}</span></template
-        >
-        <template v-else-if="session.lastSent">
-          sent {{ new Date(session.lastSent).toLocaleTimeString() }}
-        </template>
-      </span>
+      <button
+        class="btn primary"
+        :disabled="!session.pending.length || busy"
+        title="Store the changed setups in their slots on the MP8"
+        @click="ui.dialog = 'write'"
+      >
+        {{
+          session.pending.length
+            ? `Write ${session.pending.length} ${session.pending.length === 1 ? 'slot' : 'slots'} to MP8…`
+            : 'Write to MP8…'
+        }}
+      </button>
+    </div>
+
+    <div class="progress" :class="transfer.bar?.tone">
+      <div
+        v-if="transfer.bar"
+        class="progress-fill"
+        :class="{ indeterminate: transfer.bar.fraction === null }"
+        :style="transfer.bar.fraction !== null ? { width: transfer.bar.fraction * 100 + '%' } : {}"
+      />
+    </div>
+    <div v-if="transfer.bar" class="progress-text">
+      {{ transfer.bar.text }}
+      <button v-if="transfer.expecting" class="link small" @click="transfer.cancelExpect()">
+        cancel
+      </button>
+    </div>
+    <div v-else-if="flashVisible && flash" class="progress-text" :class="flash.ok ? 'ok' : 'error'">
+      {{ flash.label }}
     </div>
   </header>
 </template>
