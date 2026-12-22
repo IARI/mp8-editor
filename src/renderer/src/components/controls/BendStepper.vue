@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 
-const props = defineProps<{ value: number; refValue?: number | null; disabled?: boolean }>()
+const props = withDefaults(
+  defineProps<{ value: number; refValue?: number | null; disabled?: boolean; max?: number }>(),
+  { refValue: null, disabled: false, max: 12 }
+)
 const emit = defineEmits<{ set: [value: number] }>()
 const changed = computed(() => props.refValue != null && props.refValue !== props.value)
 const set = (v: number): void => {
-  const c = Math.max(0, Math.min(12, v))
+  const c = Math.max(0, Math.min(props.max, v))
   if (c !== props.value) emit('set', c)
 }
 </script>
@@ -25,6 +28,6 @@ const set = (v: number): void => {
       @keydown.left.prevent="set(value - 1)"
       >±{{ value }}</span
     >
-    <button :disabled="disabled || value >= 12" tabindex="-1" @click="set(value + 1)">+</button>
+    <button :disabled="disabled || value >= max" tabindex="-1" @click="set(value + 1)">+</button>
   </div>
 </template>

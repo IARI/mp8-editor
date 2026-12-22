@@ -1366,3 +1366,79 @@ g:has(> .bar[fill='transparent']) .bar-text {
   content: ' •';
   color: var(--changed);
 }
+
+/* ---------------------------------------------------------------- full parameter set */
+.m-zonestate {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 2px 0 4px;
+}
+.seg.small button {
+  font-size: 10px;
+  padding: 2px 7px;
+}
+.seg button.changed {
+  box-shadow: inset 0 0 0 2px var(--changed);
+}
+.m-group-changed {
+  margin-left: 8px;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--changed);
+}
+.enum-select,
+.enum-toggle {
+  width: 100%;
+  height: 26px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text);
+  font-size: 12px;
+  padding: 0 4px;
+  min-width: 0;
+}
+.enum-toggle {
+  cursor: pointer;
+  color: var(--muted);
+  font-weight: 600;
+}
+.enum-toggle.on {
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 22%, var(--panel));
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+}
+.enum-select.changed,
+.enum-toggle.changed {
+  box-shadow: 0 0 0 2px var(--changed);
+}
+.setup-panel {
+  margin-top: 6px;
+}
+.sp-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 10px;
+  margin-top: 8px;
+}
+.sp-card {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: color-mix(in srgb, var(--panel) 60%, transparent);
+}
+.sp-title {
+  font-weight: 700;
+  font-size: 12px;
+  margin-bottom: 6px;
+}
+.sp-grid {
+  display: grid;
+  grid-template-columns: 110px 1fr;
+  gap: 3px 8px;
+  align-items: center;
+}

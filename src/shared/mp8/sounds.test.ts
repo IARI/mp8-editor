@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { positionOf, soundAt, soundLabel, SOUND_POSITIONS } from './sounds'
+import {
+  positionOf,
+  soundAt,
+  soundButton,
+  soundLabel,
+  SOUND_NAMES,
+  SOUND_POSITIONS
+} from './sounds'
 
 describe('sound table (firmware 2.15)', () => {
   it('maps every position to a unique ID and back', () => {
@@ -13,6 +20,13 @@ describe('sound table (firmware 2.15)', () => {
   })
   it('lists the factory Concert Grand (ID 0:4) first', () => {
     expect(positionOf(0, 4)).toBe(0)
-    expect(soundLabel(0, 4)).toBe('Sound 001')
+    expect(soundLabel(0, 4)).toBe('Concert Grand')
+  })
+  it('names all 256 positions and their panel buttons', () => {
+    expect(SOUND_NAMES).toHaveLength(256)
+    expect(SOUND_NAMES[60]).toBe('Marimba')
+    expect(soundButton(60)).toBe('E.Piano 8A')
+    expect(soundLabel(1, 80)).toBe('Caliope')
+    expect(soundButton(208)).toBe('Pad & Synth 5A')
   })
 })

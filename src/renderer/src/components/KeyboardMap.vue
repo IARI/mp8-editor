@@ -205,8 +205,16 @@ function onKeyClick(e: PointerEvent): void {
 function selectZone(z: number): void {
   session.setField(GLOBAL_SECTION, field(GLOBAL_SECTION, 'selectedZone'), z - 1)
 }
+/** Double-click a bar: flips that part by changing the zone's mode / on state. */
 function toggle(s: SectionDef): void {
-  session.setField(s, field(s, 'on'), get(rec.value, s, 'on') ? 0 : 1)
+  const int = SECTIONS[s.zone - 1]
+  const ext = SECTIONS[s.zone + 3]
+  let i = get(rec.value, int, 'on') === 1
+  let x = get(rec.value, ext, 'on') === 1
+  if (s.kind === 'internal') i = !i
+  else x = !x
+  if (!i && !x) session.setZone(s.zone, { on: 0 })
+  else session.setZone(s.zone, { on: 1, mode: i && x ? 0 : i ? 1 : 2 })
 }
 
 const cursor = (e: PointerEvent, x: number, w: number): void => {

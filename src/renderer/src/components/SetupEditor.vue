@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { buildCurrentDump, slotLabel } from '@shared/mp8/sysex'
 import KeyboardMap from './KeyboardMap.vue'
 import ZoneMatrix from './ZoneMatrix.vue'
+import SetupPanel from './SetupPanel.vue'
 import HexView from './HexView.vue'
 import { useSession } from '../stores/session'
 import { useUi } from '../stores/ui'
@@ -96,7 +97,10 @@ function snapshot(): void {
       <KeyboardMap />
     </div>
 
-    <ZoneMatrix v-if="ui.tab === 'matrix'" />
+    <template v-if="ui.tab === 'matrix'">
+      <ZoneMatrix />
+      <SetupPanel />
+    </template>
     <HexView v-else />
   </div>
 </template>

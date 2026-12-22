@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
+import { useLocalStorage } from '@vueuse/core'
 
 export type Dialog = 'write' | 'merge' | 'quickOpen' | 'receive' | null
 
@@ -13,10 +14,29 @@ export const useUi = defineStore('ui', () => {
   const parts = ref<'both' | 'internal' | 'external'>('both')
   const diffOnly = ref(false)
   const showUndecoded = ref(false)
+  /** Matrix groups the user folded away (persisted). */
+  const collapsed = useLocalStorage<string[]>('mp8.collapsed', [
+    'Knobs',
+    'Velocity',
+    'Solo',
+    'Pedals & wheels',
+    'Piano',
+    'MIDI out'
+  ])
   /** Last note played on the MP8 (for the keyboard map highlight). */
   const playing = ref(new Set<number>())
   /** Highlighted byte for the raw view (from "unknown byte changed" links). */
   const focusByte = ref<number | null>(null)
 
-  return { noteTarget, dialog, tab, parts, diffOnly, showUndecoded, playing, focusByte }
+  return {
+    noteTarget,
+    dialog,
+    tab,
+    parts,
+    diffOnly,
+    showUndecoded,
+    collapsed,
+    playing,
+    focusByte
+  }
 })

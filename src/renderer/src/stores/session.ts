@@ -14,10 +14,15 @@ import {
   slotLabel
 } from '@shared/mp8/sysex'
 import {
+  GLOBAL_SECTION,
+  ZONE_MODES,
   compositeOffsets,
+  field as fieldOf,
   fieldAt,
+  formatValue,
   rangePartner,
   writeField,
+  zoneStateBytes,
   type FieldDef,
   type SectionDef
 } from '@shared/mp8/layout'
@@ -349,7 +354,7 @@ export const useSession = defineStore('session', () => {
     if (!key) return
     edit(
       key,
-      `${fieldLabel(section, f)} → ${value}`,
+      `${fieldLabel(section, f)} → ${formatValue(f, value)}`,
       (rec) => {
         writeField(rec, section, f, value)
         // Keep key ranges valid: pushing one end past the other drags the other along.
@@ -363,6 +368,16 @@ export const useSession = defineStore('session', () => {
       },
       `${key}:${section.id}:${f.key}`
     )
+  }
+
+  /** Changes a zone's mode (0 Both, 1 Int, 2 MIDI) and/or on state, keeping the derived bytes. */
+  function setZone(z: number, change: { mode?: number; on?: number }): void {
+    const rec = working.value
+    if (!rec) return
+    const mode = change.mode ?? rec[fieldOf(GLOBAL_SECTION, `mode${z}`).rel]
+    const on = change.on ?? rec[fieldOf(GLOBAL_SECTION, `zoneOn${z}`).rel]
+    const what = change.mode !== undefined ? `mode → ${ZONE_MODES[mode]}` : on ? 'on' : 'off'
+    setBytes(`Zone ${z} ${what}`, zoneStateBytes(z, mode, on))
   }
 
   /** Sets several bytes at once as one step (composite fields, key-range drags). */
@@ -695,6 +710,7 @@ export const useSession = defineStore('session', () => {
   })
 
   return {
+    setZone,
     // state
     baseEntry,
     baseLabel,
