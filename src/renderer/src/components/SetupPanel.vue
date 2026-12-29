@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { GLOBAL_SECTION, field } from '@shared/mp8/layout'
 import FieldCell from './controls/FieldCell.vue'
+import PedalTarget from './PedalTarget.vue'
 import { useSession } from '../stores/session'
 import { useUi } from '../stores/ui'
 
@@ -13,7 +14,7 @@ const CARDS: { title: string; keys: string[]; hint?: string }[] = [
   { title: 'EQ', keys: ['eqLo', 'eqMidLo', 'eqMidHi', 'eqHi'], hint: 'Internal sounds only' },
   { title: 'Reverb', keys: ['reverbType', 'reverbTime'], hint: 'Shared by all internal zones' },
   { title: 'Setup', keys: ['masterVolume', 'knobMode', 'fnSwType', 'fnSw'] },
-  { title: 'Pedals', keys: ['footCc', 'expCc', 'wheelCc', 'leftPedal'] },
+  { title: 'Pedals', keys: ['pedalHigh', 'footCc', 'expCc', 'wheelCc', 'leftPedal'] },
   { title: 'Tuning', keys: ['stretch', 'temperament', 'temperamentKey'] }
 ]
 
@@ -25,7 +26,9 @@ const ref = computed(() => session.reference)
 const rel = (k: string): number => field(GLOBAL_SECTION, k).rel
 const val = (k: string): number => rec.value[rel(k)]
 const refVal = (k: string): number | null => (ref.value ? ref.value[rel(k)] : null)
-const changed = (k: string): boolean => !!ref.value && val(k) !== refVal(k)
+const changed = (k: string): boolean =>
+  !!ref.value &&
+  (val(k) !== refVal(k) || (k === 'pedalHigh' && val('pedalLow') !== refVal('pedalLow')))
 
 const userTuning = computed(() => val('temperament') === 7)
 const tuneKeys = Array.from({ length: 12 }, (_, i) => `tune${i}`)
@@ -39,7 +42,10 @@ const cards = computed(() =>
     .filter((c) => c.keys.length)
 )
 const nChanged = computed(
-  () => GLOBAL_SECTION.fields.filter((f) => f.group !== 'hidden' && changed(f.key)).length
+  () =>
+    GLOBAL_SECTION.fields.filter(
+      (f) => f.group !== 'hidden' && f.key !== 'pedalLow' && changed(f.key)
+    ).length
 )
 
 const open = computed({
@@ -74,7 +80,9 @@ function set(k: string, v: number): void {
               field(GLOBAL_SECTION, k).label
             }}</label>
             <div class="m-cell" :class="{ changed: changed(k) }">
+              <PedalTarget v-if="k === 'pedalHigh'" />
               <FieldCell
+                v-else
                 :field="field(GLOBAL_SECTION, k)"
                 :value="val(k)"
                 :ref-value="refVal(k)"

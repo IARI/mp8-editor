@@ -21,7 +21,11 @@ import {
 } from '@shared/mp8/layout'
 import { applyBytes, applyField, parseHex, parseSlot, setupFromDump, toHex } from '@shared/mp8/edit'
 import { soundLabel } from '@shared/mp8/sounds'
+import { pedalTarget } from '@shared/mp8/pedal'
+import { chainOf } from '@shared/mp8/songs'
 import { useSession } from './stores/session'
+import { useSongs } from './stores/songs'
+import { useUi } from './stores/ui'
 
 type Handlers = {
   [N in EditorCommand | 'editor_state']: (
@@ -31,12 +35,15 @@ type Handlers = {
 
 export function useAgentCommands(): (command: string, input: unknown) => Promise<AgentReply> {
   const session = useSession()
+  const songs = useSongs()
+  const ui = useUi()
 
   const optionalSlot = (slot?: string | number): number | null =>
     slot === undefined ? null : parseSlot(slot)
 
   function requireStored(): Uint8Array[] {
-    if (!session.stored) throw new Error('No Dump All is loaded in the editor yet')
+    if (!session.stored || !session.songsReady)
+      throw new Error(session.songsError ?? 'No Dump All is loaded in the editor yet')
     return session.stored
   }
   function requireIdle(): void {
@@ -86,12 +93,27 @@ export function useAgentCommands(): (command: string, input: unknown) => Promise
       to: b[offset]
     }))
 
+  function describeSongs(): object[] {
+    return songs.list.map((song) => ({
+      id: song.id,
+      name: song.name,
+      parts: song.steps.map((id) => session.songs.setups[id].name),
+      slots: song.start === null ? [] : chainOf(song).map((_, i) => slotLabel(song.start! + i)),
+      partNumbers: song.tag,
+      extraPressProtection: song.guard,
+      startsOver: !!song.loop,
+      positionPicked: song.pinned
+    }))
+  }
+
   const state = (): object => ({
-    ready: !!session.stored,
+    ready: !!session.stored && session.songsReady,
+    songsError: session.songsError ?? undefined,
     base: session.baseEntry && { file: session.baseEntry.file, what: session.baseLabel },
     open: session.current && {
       slot: session.current.slot === null ? null : slotLabel(session.current.slot),
       name: session.workingName,
+      linkedSlots: session.linked?.slots.map(slotLabel),
       changes: session.changes.map(({ label, from, to }) => ({ label, from, to }))
     },
     pending: session.pending.map((d) => ({
@@ -99,6 +121,7 @@ export function useAgentCommands(): (command: string, input: unknown) => Promise
       name: getName(d.record),
       changedOnMp8: session.conflicted.includes(d) || undefined
     })),
+    songs: describeSongs(),
     live: session.live,
     sendError: session.sendError ?? undefined,
     editBuffer: session.bufferState && {
@@ -110,6 +133,62 @@ export function useAgentCommands(): (command: string, input: unknown) => Promise
     redo: session.redoStack.at(-1)?.label ?? null
   })
 
+  function songAction(p: CommandInput<'song_edit'>): void {
+    requireStored()
+    const need = <T>(value: T | undefined, what: string): T => {
+      if (value === undefined) throw new Error(`${p.action} needs \`${what}\``)
+      return value
+    }
+    if (p.action === 'create') {
+      songs.create(optionalSlot(p.slot))
+      if (p.name && !songs.error && songs.current) songs.rename(songs.current.id, p.name)
+      return
+    }
+    const wanted = need(p.song, 'song')
+    const hits = songs.list.filter((s) => s.id === wanted || s.name === wanted)
+    if (hits.length !== 1) throw new Error(`${hits.length || 'No'} songs match "${wanted}"`)
+    const song = hits[0]
+    const part = (key: 'part' | 'toPart'): number => {
+      const n = need(p[key], key)
+      if (n > song.steps.length) throw new Error(`"${song.name}" has ${song.steps.length} parts`)
+      return n - 1
+    }
+    switch (p.action) {
+      case 'confirm_move':
+        if (songs.pendingMove?.song !== song.id) throw new Error('No move is waiting')
+        return songs.pendingMove.apply()
+      case 'delete':
+        return songs.remove(song.id)
+      case 'rename':
+        return songs.rename(song.id, need(p.name, 'name'))
+      case 'add':
+        return void songs.addSlot(song, parseSlot(need(p.slot, 'slot')))
+      case 'remove_part':
+        return void songs.removeStep(song, part('part'))
+      case 'move_part':
+        return void songs.moveStep(song, part('part'), part('toPart'))
+      case 'make_variant':
+        return void songs.makeVariant(song, part('part'))
+      case 'part_numbers':
+        return songs.setTag(song, need(p.on, 'on'))
+      case 'extra_press_protection':
+        return songs.setGuard(song, need(p.on, 'on'))
+      case 'start_over':
+        return songs.setLoop(song, need(p.on, 'on'))
+      case 'move_to': {
+        const start = optionalSlot(p.slot)
+        if (start !== null && !songFits(song.id, start))
+          throw new Error(`"${song.name}" does not fit at ${slotLabel(start)}`)
+        return songs.setStart(song, start)
+      }
+    }
+  }
+  /** Possible positions are worked out for the song on screen. */
+  function songFits(id: string, start: number): boolean {
+    ui.songId = id
+    return songs.fits.some((f) => f.start === start)
+  }
+
   const handlers: Handlers = {
     editor_state: state,
 
@@ -117,11 +196,12 @@ export function useAgentCommands(): (command: string, input: unknown) => Promise
       requireStored()
       const q = query?.toLowerCase()
       const pending = session.pendingSlots
-      return session
-        .stored!.map((_, i) => ({
+      return session.slotNames
+        .map((name, i) => ({
           slot: slotLabel(i),
-          name: getName(session.recordAt(i)),
-          edited: pending.has(i) || undefined
+          name,
+          edited: pending.has(i) || undefined,
+          song: session.songs.songs.find((s) => s.id === session.layout.get(i)?.song)?.name
         }))
         .filter((s) => !q || `${s.slot} ${s.name}`.toLowerCase().includes(q))
         .slice(0, limit)
@@ -133,6 +213,11 @@ export function useAgentCommands(): (command: string, input: unknown) => Promise
       const fields: Record<string, unknown> = {}
       for (const s of wanted)
         for (const f of s.fields) {
+          if (f.key === 'pedalHigh') {
+            const target = pedalTarget(record)
+            fields['global.pedalTarget'] = target === null ? 'next' : slotLabel(target)
+          }
+          if (f.key === 'pedalHigh' || f.key === 'pedalLow') continue
           const raw = fieldValue(record, s, f)
           const text =
             f.format === 'sound'
@@ -175,6 +260,9 @@ export function useAgentCommands(): (command: string, input: unknown) => Promise
       const from = p.copyFrom && (await resolveSource(p.copyFrom))
       requireIdle()
       const slot = optionalSlot(p.slot) ?? session.current?.slot ?? null
+      const linked = slot === null ? undefined : session.layout.get(slot)
+      if (linked?.song && p.fields && 'global.pedalTarget' in p.fields)
+        throw new Error('This slot belongs to a song, which decides where the pedal goes')
       const labels: string[] = []
       if (from) labels.push(`copy of ${from.label}`)
       const mutate = (rec: Uint8Array): void => {
@@ -185,7 +273,7 @@ export function useAgentCommands(): (command: string, input: unknown) => Promise
           applyBytes(rec, p.bytes)
           labels.push(`bytes ${Object.keys(p.bytes).join(', ')}`)
         }
-        if (p.name) {
+        if (p.name && !linked) {
           writeName(rec, p.name)
           labels.push(`name "${p.name}"`)
         }
@@ -193,7 +281,13 @@ export function useAgentCommands(): (command: string, input: unknown) => Promise
       // Try it on a copy first: the undo label needs the result, and errors must change nothing.
       mutate(slot === null ? session.current!.record.slice() : session.recordAt(slot).slice())
       const label = `Agent: ${labels.slice(0, 3).join('; ')}${labels.length > 3 ? ' …' : ''}`
-      const changed = session.editSlot(slot, label, mutate)
+      let changed = session.editSlot(slot, label, mutate)
+      if (p.name && linked) {
+        // Names of linked setups belong to the song and are a step of their own.
+        session.openSlot(slot!)
+        session.setName(p.name)
+        changed = true
+      }
       const record = slot === null ? session.current!.record : session.recordAt(slot)
       return {
         changed,
@@ -208,9 +302,10 @@ export function useAgentCommands(): (command: string, input: unknown) => Promise
       requireIdle()
       const slot = optionalSlot(p.slot) ?? session.current?.slot ?? null
       if (slot === null) throw new Error('The open setup is not stored in any slot')
-      const ref = session.referenceOf(session.docs.get(`slot:${slot}`) ?? null)
+      const main = session.canonical(slot)
+      const ref = session.referenceOf(session.docs.get(`slot:${main}`) ?? null)
       const reverted =
-        !!ref && session.editSlot(slot, `Agent: revert ${slotLabel(slot)}`, (rec) => rec.set(ref))
+        !!ref && session.editSlot(main, `Agent: revert ${slotLabel(main)}`, (rec) => rec.set(ref))
       return { reverted }
     },
 
@@ -220,7 +315,7 @@ export function useAgentCommands(): (command: string, input: unknown) => Promise
       session.openSlot(parseSlot(from))
       const plan = to.map((t) => {
         const slot = parseSlot(t)
-        if (slot === session.current!.slot)
+        if (session.canonical(slot) === session.current!.slot)
           throw new Error(`${slotLabel(slot)} is the source itself`)
         const found = session.previewMerge(slot)!.conflicts
         const choices = Object.fromEntries(found.map((c) => [c.offset, conflicts]))
@@ -248,6 +343,21 @@ export function useAgentCommands(): (command: string, input: unknown) => Promise
       return { redone }
     },
 
+    song_edit(p) {
+      requireIdle()
+      songAction(p)
+      if (songs.error) throw new Error(songs.error)
+      const move = songs.pendingMove
+      return {
+        pendingMove: move && {
+          from: slotLabel(move.from),
+          to: slotLabel(move.to),
+          note: 'Not done yet: the song is already on the MP8 and would move. Use confirm_move.'
+        },
+        songs: describeSongs()
+      }
+    },
+
     async dump_load({ file }) {
       requireIdle()
       const entry = (await window.mp8.library.list()).find((e) => e.file === file)
@@ -269,6 +379,26 @@ export function useAgentCommands(): (command: string, input: unknown) => Promise
       return { sent: getName(record), madeFrom: label, bytes: record.length }
     },
 
+    async mp8_read({ what, slots }) {
+      if (what !== 'slots') {
+        requireIdle()
+        const { file, name } = await window.mp8.midi.requestDump(what)
+        return { file, name }
+      }
+      requireStored()
+      const wanted = slots?.map(parseSlot) ?? session.pending.map((d) => d.slot!)
+      if (!wanted.length) throw new Error('There are no unwritten edits: say which slots to read')
+      const before = session.stored!
+      const changed = new Set(await session.readSlots(wanted))
+      return {
+        slots: [...new Set(wanted)].map((s) => ({
+          slot: slotLabel(s),
+          name: getName(session.stored![s]),
+          changedOnMp8: changed.has(s) ? describe(before[s], session.stored![s]) : undefined
+        }))
+      }
+    },
+
     async mp8_write({ slots, overwritePanelChanges }) {
       requireStored()
       requireIdle()
@@ -276,16 +406,30 @@ export function useAgentCommands(): (command: string, input: unknown) => Promise
       const chosen = new Set(slots?.map(parseSlot) ?? pending)
       const clean = [...chosen].filter((s) => !pending.includes(s))
       if (clean.length) throw new Error(`No unwritten edits in ${clean.map(slotLabel).join(', ')}`)
+      // The slots of songs only make sense together.
+      if ([...chosen].some((s) => session.layout.has(s)))
+        for (const s of pending) if (session.layout.has(s)) chosen.add(s)
       if (!chosen.size) throw new Error('There are no unwritten edits')
+      // Kawai's own firmware can't be asked; then this relies on the last known state.
+      const checked = await session.readSlots([...chosen]).then(
+        () => true,
+        () => false
+      )
+      if (session.mp8Edits.length && !overwritePanelChanges)
+        throw new Error(
+          'A setup of a song was changed on the MP8 since editing began. Ask the user, then use overwritePanelChanges.'
+        )
       const clash = session.conflicted.filter((d) => chosen.has(d.slot!))
       if (clash.length && !overwritePanelChanges)
         throw new Error(
           `Changed on the MP8 since editing began: ${clash.map((d) => slotLabel(d.slot!)).join(', ')}. Ask the user, then use overwritePanelChanges.`
         )
       const list = [...chosen].sort((a, b) => a - b)
-      await session.writeSlots(list)
+      const single = await session.writeSlots(list)
       return {
+        sent: single ? 'only these setups, each read back' : 'all 256 slots',
         written: list.map((s) => `${slotLabel(s)} ${getName(session.recordAt(s))}`),
+        comparedWithMp8Before: checked,
         image: session.baseEntry?.file
       }
     }

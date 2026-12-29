@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useLibraryList } from '../queries'
+import type { LibraryEntry } from '@shared/api'
 import { useSession } from '../stores/session'
+import { useUi } from '../stores/ui'
 
 const session = useSession()
+const ui = useUi()
 const { data, isPending } = useLibraryList()
 const expanded = ref(false)
 const showApp = ref(true)
@@ -13,6 +16,10 @@ const entries = computed(() =>
 )
 const visible = computed(() => (expanded.value ? entries.value : entries.value.slice(0, 6)))
 
+function load(e: LibraryEntry): void {
+  if (e.kind === 'current') ui.songId = null
+  session.loadEntry(e)
+}
 const reveal = (file: string) => window.mp8.library.reveal(file)
 function when(t: number): string {
   const d = new Date(t)
@@ -22,7 +29,8 @@ function when(t: number): string {
     : d.toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' })
 }
 const tag = (kind: string) => (kind === 'all' ? 'ALL' : kind === 'sounds' ? 'SND' : 'CUR')
-function title(e: { kind: string; name?: string; source: string }): string {
+function title(e: { file: string; kind: string; name?: string; source: string }): string {
+  if (e.kind === 'all' && e.file.includes('_READ_')) return 'Updated from the MP8 (single setups)'
   if (e.kind === 'all') return e.source === 'app' ? 'Written to MP8 (all 256)' : 'All 256 setups'
   if (e.kind === 'sounds') return 'All 256 sounds'
   return e.name ?? ''
@@ -55,7 +63,7 @@ function title(e: { kind: string; name?: string; source: string }): string {
                 ? 'Open this setup'
                 : 'Sound dumps are kept as backup'
           "
-          @click="session.loadEntry(e)"
+          @click="load(e)"
         >
           <span class="tag" :class="e.kind">{{ tag(e.kind) }}</span>
           <span class="capture-name">{{ title(e) }}</span>

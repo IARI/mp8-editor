@@ -1,18 +1,21 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { diffOffsets, getName, slotLabel } from '@shared/mp8/sysex'
 import { offsetLabel } from '@shared/mp8/layout'
 import Modal from './Modal.vue'
 import { useSession } from '../stores/session'
-import { useTransfer } from '../stores/transfer'
 import { useUi } from '../stores/ui'
-import { useMidiStatus } from '../queries'
+import { useFirmware } from '../stores/firmware'
+import { errorText, useMidiStatus } from '../queries'
 
 const session = useSession()
-const transfer = useTransfer()
 const ui = useUi()
 const status = useMidiStatus()
+const firmware = useFirmware()
+/** Kawai's firmware only accepts all setups at once. */
+const remote = computed(() => !!firmware.status.mp8?.remote)
 
+/** Rows the user unticked. The slots of songs only make sense together, so they are one choice. */
 const excluded = ref(new Set<number>())
 const phase = ref<'review' | 'writing' | 'done' | 'error'>('review')
 const error = ref('')
@@ -22,12 +25,15 @@ const rows = computed(() =>
   session.pending.map((d) => {
     const stored = session.stored![d.slot!]
     const offs = diffOffsets(stored, d.record)
+    const part = session.layout.get(d.slot!)
+    const song = session.songs.songs.find((x) => x.id === part?.song)
     const labels = [...new Set(offs.map(offsetLabel))]
     return {
       slot: d.slot!,
       name: getName(d.record),
       storedName: getName(stored),
       labels,
+      song: song && part ? `${song.name}, part ${part.step! + 1}` : part ? 'linked copy' : '',
       conflict: session.conflicted.includes(d)
     }
   })
@@ -37,32 +43,56 @@ const selected = computed(() =>
 )
 function toggle(slot: number): void {
   const s = new Set(excluded.value)
-  if (s.has(slot)) s.delete(slot)
-  else s.add(slot)
+  const group = session.layout.has(slot)
+    ? rows.value.map((r) => r.slot).filter((x) => session.layout.has(x))
+    : [slot]
+  const add = !s.has(slot)
+  for (const x of group) {
+    if (add) s.add(x)
+    else s.delete(x)
+  }
   excluded.value = s
 }
 
-const base = computed(() => session.baseEntry)
-const baseAgeMin = computed(() =>
-  base.value ? Math.round((Date.now() - base.value.mtime) / 60000) : null
-)
-const stale = computed(() => session.baseUnverified || (baseAgeMin.value ?? 0) > 30)
-
-function receiveFirst(): void {
-  transfer.expect('all', 'base')
-  ui.dialog = null
-}
+/** Whether the slots were compared with the MP8 before writing, and read back afterwards. */
+const checked = ref<'busy' | 'yes' | 'no'>('busy')
+const verified = ref<'busy' | 'yes' | 'no' | number[]>('busy')
+onMounted(async () => {
+  try {
+    await session.readSlots(session.pending.map((d) => d.slot!))
+    checked.value = 'yes'
+  } catch {
+    checked.value = 'no' // e.g. Kawai's firmware, which can't be asked
+  }
+})
 
 async function write(): Promise<void> {
   phase.value = 'writing'
   try {
     written.value = [...selected.value]
-    await session.writeSlots(written.value)
+    const single = await session.writeSlots(written.value)
     phase.value = 'done'
-    transfer.expect('all', 'verify')
+    if (single) {
+      checked.value = 'yes'
+      verified.value = 'yes' // read back while writing
+    } else if (checked.value === 'yes') void verify()
   } catch (e) {
-    error.value = (e as Error).message.replace(/^Error invoking remote method '[^']+': /, '')
+    error.value = errorText(e)
     phase.value = 'error'
+  }
+}
+async function verify(): Promise<void> {
+  // The MP8 may still be busy storing, so give it a few tries.
+  for (let i = 0; i < 4; i++) {
+    try {
+      const wrong = await session.readSlots(written.value, true)
+      verified.value = wrong.length ? wrong : 'yes'
+      return
+    } catch {
+      verified.value = 'no'
+      await new Promise((r) => setTimeout(r, 1500))
+      if (i < 3) verified.value = 'busy'
+    }
   }
 }
 function close(): void {
@@ -74,21 +104,12 @@ function close(): void {
   <Modal title="Write to the MP8" wide @close="close">
     <template v-if="phase === 'review'">
       <p class="muted">
-        These setups are stored in their slots. The MP8 only accepts all 256 slots at once, so the
-        other
-        {{ 256 - selected.length }} are sent back unchanged from
-        <b>{{ session.baseLabel }}</b>
-        <template v-if="base"> ({{ new Date(base.mtime).toLocaleString() }})</template>.
+        These setups are stored in their slots.
+        <template v-if="!remote">
+          The MP8 only accepts all 256 slots at once, so the other {{ 256 - selected.length }} are
+          sent along unchanged.
+        </template>
       </p>
-      <div v-if="stale" class="callout warn">
-        <b>Is that still what's on the MP8?</b>
-        <template v-if="session.baseUnverified">
-          The last write hasn't been confirmed by a Dump All yet.</template
-        >
-        <template v-else> It is {{ baseAgeMin }} minutes old.</template>
-        Anything stored on the MP8 panel since then would be overwritten.
-        <button class="btn small" @click="receiveFirst">Receive a fresh Dump All first</button>
-      </div>
       <table class="write-table">
         <thead>
           <tr>
@@ -111,6 +132,9 @@ function close(): void {
               <span v-if="r.name !== r.storedName" class="muted small"
                 >(was {{ r.storedName }})</span
               >
+              <span v-if="r.song" class="muted small"
+                ><span class="foot" aria-hidden="true">👣</span> {{ r.song }}</span
+              >
               <span
                 v-if="r.conflict"
                 class="badge warn"
@@ -127,32 +151,44 @@ function close(): void {
           </tr>
         </tbody>
       </table>
+      <p v-if="session.mp8Edits.length" class="callout warn">
+        A setup that is used in several slots was changed on the MP8. Close this and choose at the
+        top of the window which version counts, or writing replaces the MP8's.
+      </p>
       <p class="muted small">
-        Takes about 35 s. The exact image is saved to History before it is sent. Don't touch the MP8
-        until it's done.
+        <template v-if="checked === 'busy'">Checking these slots on the MP8…</template>
+        <template v-else-if="checked === 'yes'"
+          >Compared with what the MP8 has stored now.</template
+        >
+      </p>
+      <p class="muted small">
+        {{ remote ? 'A few setups take some seconds, many about 35 s.' : 'Takes about 35 s.' }} All
+        256 setups as they will be are saved to History first. Don't touch the MP8 until it's done.
       </p>
     </template>
 
     <template v-else-if="phase === 'writing'">
-      <p>Writing {{ written.length }} setup(s)… the progress bar at the top shows the time left.</p>
+      <p>
+        Writing {{ written.length }} {{ written.length === 1 ? 'setup' : 'setups' }}… Don't switch
+        the MP8 off.
+      </p>
     </template>
 
     <template v-else-if="phase === 'done'">
       <p class="ok-text">
         ✓ Sent. {{ written.map(slotLabel).join(', ') }} are now stored on the MP8.
       </p>
-      <div class="callout">
-        <b>Check it (recommended):</b> on the MP8 do <b>SYSTEM → Dump → Dump All Setup</b>. The app
-        waits for it and compares every byte with what it sent.
-      </div>
-      <p v-if="session.lastVerify" :class="session.lastVerify.ok ? 'ok-text' : 'error'">
-        <template v-if="session.lastVerify.ok"
-          >✓ Verified: the MP8 holds exactly what was written.</template
-        >
-        <template v-else
-          >✗ {{ session.lastVerify.differing.length }} bytes differ from what was written.</template
-        >
-      </p>
+      <template v-if="checked === 'yes'">
+        <p v-if="verified === 'busy'" class="muted">Reading them back to check…</p>
+        <p v-else-if="verified === 'yes'" class="ok-text">✓ Read back: the MP8 holds them.</p>
+        <p v-else-if="verified === 'no'" class="muted">
+          They could not be read back, so this is not checked.
+        </p>
+        <p v-else class="error">
+          The MP8 holds something else in {{ verified.map(slotLabel).join(', ') }}. Your version is
+          still in the editor: write again.
+        </p>
+      </template>
     </template>
 
     <template v-else>
@@ -163,7 +199,11 @@ function close(): void {
     <template #footer>
       <template v-if="phase === 'review'">
         <button class="btn" @click="close">Cancel</button>
-        <button class="btn primary" :disabled="!selected.length || !status.output" @click="write">
+        <button
+          class="btn primary"
+          :disabled="!selected.length || !status.output || checked === 'busy'"
+          @click="write"
+        >
           Write {{ selected.length }} {{ selected.length === 1 ? 'setup' : 'setups' }}
         </button>
       </template>

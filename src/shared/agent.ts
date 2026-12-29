@@ -52,7 +52,7 @@ interface Def {
 export const COMMANDS = {
   status: {
     description:
-      'MIDI connection, data folder and editor state: open setup, its changes, setups waiting to be written, live mode, undo step. Start here.',
+      'MIDI connection, firmware (what can be installed, progress of a transfer), data folder and editor state: open setup, its changes, setups waiting to be written, songs, live mode, undo step. Start here.',
     input: z.strictObject({}),
     readOnly: true,
     main: true
@@ -74,9 +74,71 @@ export const COMMANDS = {
     main: true
   },
 
+  mp8_system: {
+    description:
+      "The MP8's firmware version, restart and system settings (the SYSTEM menu). Apart from info, this needs the editor's own firmware V2.15 Editor 4 or later (`mp8.automatic`). Restarting takes some seconds and drops unsaved panel edits, so never do it while the user plays.",
+    input: z.strictObject({
+      action: z
+        .enum(['info', 'restart', 'update_mode', 'restore_settings'])
+        .describe(
+          'info: what the MP8 is doing (running, waiting in the updater, or silent: Kawai or older firmware, or off); also saves its system settings, V2.15Y or later. restart: normal start, also out of an updater that update_mode started. update_mode: restart into the updater; changes nothing. restore_settings: store saved settings and restart'
+        ),
+      settingsFile: z.string().optional().describe('For restore_settings: a file listed by info')
+    }),
+    main: true
+  },
+  mp8_remote: {
+    description:
+      'Operate the MP8 as if standing at it, and see what it plays: slot, name, mode, and whether the pedal changes setups. Good for testing pedal loops. Needs the editor\'s own firmware V2.15 Editor 5 or later (`remote` in mp8_system info); "look" works from V2.15Y on. Anything but look drops unsaved panel edits and is heard at once, so never do it while the user plays.',
+    input: z.strictObject({
+      action: z
+        .enum(['look', 'choose', 'pedal', 'pedal_hold'])
+        .describe(
+          'choose: go to a stored setup. pedal: press the foot switch (it does whatever SYSTEM > Foot SW says). pedal_hold: hold it for 1.3 s, which goes back one part with Foot SW on Setup+'
+        ),
+      slot: slot.optional().describe('For choose'),
+      times: z.number().int().min(1).max(20).default(1).describe('For pedal and pedal_hold')
+    }),
+    main: true
+  },
+  firmware_flash: {
+    description:
+      'Replace the MP8\'s firmware (about 7 minutes; follow `firmware.job` in status). Give either `firmware` or `file`. Only when the user asked for it or agreed; they must leave the MP8 and the cable alone meanwhile. If the MP8 runs V2.15 Editor 4 or later (mp8_system info: `automatic`), everything is automatic: update mode, transfer, restart, check (`job.after`). Otherwise the user first has to switch it on with 6, 7 and 8 of the upper row held (the display shows "Flash_Programing / wait command"), and off and on again after "End of File". System settings are kept if they could be read before. Setups are not touched.',
+    input: z.strictObject({
+      firmware: z
+        .enum(['editor', 'kawai'])
+        .optional()
+        .describe(
+          "The editor's own firmware, or Kawai's original 2.15 (see status). After Kawai's, the next update needs the user again"
+        ),
+      file: z
+        .string()
+        .optional()
+        .describe(
+          'Absolute path of another firmware: an update file (.mid), or a raw 442368-byte image under development (see tools/firmware/cli.mts)'
+        ),
+      keepSettings: z
+        .boolean()
+        .default(true)
+        .describe('Put the system settings that were saved last into the firmware'),
+      unchecked: z
+        .boolean()
+        .default(false)
+        .describe(
+          "Don't wait for the MP8's answers. Only after a transfer failed with `job.unanswered`, and if the user agrees"
+        ),
+      displayShowsWaitCommand: z
+        .literal(true)
+        .optional()
+        .describe('Needed for `unchecked`: the user has just confirmed it. Never assume it')
+    }),
+    destructive: true,
+    main: true
+  },
+
   // ---------------------------------------------------------------- setups
   setups_list: {
-    description: 'Slots and setup names, with unwritten edits marked.',
+    description: 'Slots and setup names, with unwritten edits and song membership marked.',
     input: z.strictObject({
       query: z.string().optional().describe('Part of the name or slot label'),
       limit: z.number().int().min(1).max(256).default(256)
@@ -115,7 +177,7 @@ export const COMMANDS = {
         .record(z.string(), z.union([z.number(), z.string(), z.boolean()]))
         .optional()
         .describe(
-          'By name from setup_get, raw or readable: { "int1.volume": 90, "ext1.keyLo": "C4", "global.mode2": "MIDI", "int1.sound": "<sound name>" }'
+          'By name from setup_get, raw or readable: { "int1.volume": 90, "ext1.keyLo": "C4", "global.mode2": "MIDI", "int1.sound": "<sound name>", "global.pedalTarget": "6-8-C" }. pedalTarget is where the foot switch goes, "next" for the next slot (MP8 Editor firmware V2.15Z)'
         ),
       bytes: bytes.optional(),
       name: z.string().min(1).max(14).optional()
@@ -140,6 +202,38 @@ export const COMMANDS = {
   },
   undo: { description: 'Undo the last edit in the app.', input: z.strictObject({}) },
   redo: { description: 'Redo the last undone edit.', input: z.strictObject({}) },
+  song_edit: {
+    description:
+      'Pedal songs: setups in playing order, stepped through with a foot switch. `status` lists songs with their ids and parts. Parts are numbered from 1.',
+    input: z.strictObject({
+      action: z
+        .enum([
+          'create',
+          'delete',
+          'rename',
+          'add',
+          'remove_part',
+          'move_part',
+          'make_variant',
+          'part_numbers',
+          'extra_press_protection',
+          'start_over',
+          'move_to',
+          'confirm_move'
+        ])
+        .describe(
+          'confirm_move carries out a move that an earlier action reported as `pendingMove`. start_over: the pedal goes from the last part to the first (MP8 Editor firmware V2.15Z)'
+        ),
+      song: z.string().optional().describe('Song id or name (not for create)'),
+      slot: slot
+        .optional()
+        .describe('Setup for create / add; first slot for move_to (omit for automatic)'),
+      part: z.number().int().min(1).optional(),
+      toPart: z.number().int().min(1).optional(),
+      name: z.string().optional(),
+      on: z.boolean().optional()
+    })
+  },
   dump_load: {
     description:
       'Load a library file into the editor. A Dump All becomes the state the app believes the MP8 has, so only load an old one if the user asks.',
@@ -159,9 +253,22 @@ export const COMMANDS = {
       name: z.string().min(1).max(14).optional().describe('Name in the sent copy')
     })
   },
+  mp8_read: {
+    description:
+      "Read setups from the MP8. Needs the editor's own firmware (V2.15Y or later); with Kawai's, the user has to press SYSTEM > Dump.",
+    input: z.strictObject({
+      what: z
+        .enum(['slots', 'current', 'all'])
+        .default('slots')
+        .describe(
+          'slots: single stored setups, 0.2 s each; updates what the editor believes is stored, unwritten edits stay. current: the setup being played, opens in the editor. all: every setup, 45 s'
+        ),
+      slots: z.array(slot).max(256).optional().describe('Default: every slot with unwritten edits')
+    })
+  },
   mp8_write: {
     description:
-      'Store edited setups on the MP8 permanently (sends all 256 slots, about 35 s; the image is saved to the library first). Only when the user asked for it.',
+      'Store edited setups on the MP8 permanently. A few are stored one by one and read back (V2.15 Editor 5 or later); otherwise all 256 slots are sent, about 35 s. The full image is saved to the library first. Only when the user asked for it.',
     input: z.strictObject({
       slots: z.array(slot).optional().describe('Default: every slot with unwritten edits'),
       overwritePanelChanges: z
@@ -178,7 +285,7 @@ export const COMMANDS = {
   },
   midi_messages: {
     description:
-      'MIDI log of both directions, and the way to wait for the MP8: with waitMs the call returns as soon as a matching message arrives. Pass the returned `next` as `after` to continue without gaps. The MP8 cannot be asked for a dump: the user has to press SYSTEM > Dump.',
+      'MIDI log of both directions, and the way to wait for the MP8: with waitMs the call returns as soon as a matching message arrives. Pass the returned `next` as `after` to continue without gaps. To get setups from the MP8, see mp8_read.',
     input: z.strictObject({
       after: z
         .number()
@@ -195,7 +302,7 @@ export const COMMANDS = {
   },
   midi_send: {
     description:
-      'Send short raw MIDI messages to the MP8: channel messages (notes, CC, program change), universal SysEx, and with `experimental` short Kawai SysEx for protocol research. Setup dumps go through buffer_send and mp8_write; firmware update messages are always refused.',
+      'Send short raw MIDI messages to the MP8: channel messages (notes, CC, program change), universal SysEx, and with `experimental` short Kawai SysEx for protocol research. Setup dumps go through buffer_send and mp8_write; firmware goes through firmware_flash.',
     input: z.strictObject({
       messages: z.array(z.string()).min(1).max(64).describe('One hex string each: "90 3C 64"'),
       gapMs: z.number().int().min(0).max(5000).default(0).describe('Pause between messages'),

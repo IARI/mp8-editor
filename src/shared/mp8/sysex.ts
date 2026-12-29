@@ -10,9 +10,10 @@
  * Each 52-byte sound record starts with 02; bytes 8/9 are the bank/sound ID that this position
  * in the panel's sound list plays. Setups store that ID, not the list position.
  *
- * The MP8 does not answer any request message we know of, so reads are always started from the
- * panel (SYSTEM > Dump). Sending a Dump Current to the MP8 replaces its edit buffer (not the
- * stored setup) and the MP8 re-loads it immediately.
+ * Kawai's firmware does not answer any request message we know of, so with it reads are always
+ * started from the panel (SYSTEM > Dump). The editor's own firmware does answer; see
+ * src/main/firmware/requests.ts. Sending a Dump Current to the MP8 replaces its edit buffer (not
+ * the stored setup) and the MP8 re-loads it immediately.
  */
 
 export const KAWAI_ID = 0x40

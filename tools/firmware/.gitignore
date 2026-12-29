@@ -1,0 +1,4 @@
+# Kawai firmware is copyrighted: never commit it (or modified copies)
+images/
+*.mid
+*.bin

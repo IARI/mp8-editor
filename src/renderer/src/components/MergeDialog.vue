@@ -16,7 +16,11 @@ const ui = useUi()
 
 const src = computed(() => session.current!)
 const srcSlot = computed(() => src.value.slot!)
-const srcName = computed(() => getName(session.reference ?? src.value.record))
+const srcName = computed(
+  () => session.linked?.name ?? getName(session.reference ?? src.value.record)
+)
+const setups = computed(() => session.setupList.map(({ slot, name }) => ({ i: slot, n: name })))
+const nameOf = (slot: number): string => setups.value.find((x) => x.i === slot)?.n ?? ''
 const changeLabels = computed(() => session.changes.map((c) => c.label))
 
 const query = ref('')
@@ -27,15 +31,12 @@ const choices = reactive<Record<number, Record<number, ConflictChoice>>>({})
 const suggestions = computed(() => {
   const stem = srcName.value.toLowerCase().split(/\s+/)[0].slice(0, 5)
   if (stem.length < 3) return []
-  return session.storedNames
-    .map((n, i) => ({ i, n }))
-    .filter((x) => x.i !== srcSlot.value && x.n.toLowerCase().startsWith(stem))
+  return setups.value.filter((x) => x.i !== srcSlot.value && x.n.toLowerCase().startsWith(stem))
 })
 const results = computed(() => {
   const q = query.value.trim().toLowerCase()
   if (!q) return []
-  return session.storedNames
-    .map((n, i) => ({ i, n }))
+  return setups.value
     .filter(
       (x) =>
         x.i !== srcSlot.value &&
@@ -58,7 +59,7 @@ const previews = computed(() => {
     const group = (offs: number[]) => [...new Set(offs.map(offsetLabel))]
     return {
       slot,
-      name: session.storedNames[slot],
+      name: nameOf(slot),
       applied: r ? group(r.applied) : [],
       kept: r ? group(r.kept) : [],
       conflicts: r?.conflicts ?? [],

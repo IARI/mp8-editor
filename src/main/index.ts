@@ -1,16 +1,26 @@
-import { app, BrowserWindow, ipcMain, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import { join } from 'path'
-import { readFile, writeFile } from 'fs/promises'
+import { readFile, rename, writeFile } from 'fs/promises'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import { MidiService } from './midi'
 import { Library } from './library'
+import { FirmwareService } from './firmware/service'
+import { MemoryReader } from './memoryReader'
 import { MidiLog } from './midiLog'
 import { startAgentServer } from './agent'
-import type { MidiStatus } from '../shared/api'
+import type {
+  FirmwareId,
+  FlashOptions,
+  LibraryEntry,
+  MidiStatus,
+  RemoteAction
+} from '../shared/api'
 import { getName, isMp8Dump, parseDump } from '../shared/mp8/sysex'
+import { checkSongsFile } from '../shared/mp8/songs'
 
 const midi = new MidiService()
 const midiLog = new MidiLog()
+const reader = new MemoryReader(midi)
 // Dev aid: MP8_DATA_DIR=<dir> runs against another data folder than Documents/MP8 Editor. Drafts
 // and settings move there too, so a test instance can't touch the real ones.
 if (is.dev && process.env['MP8_DATA_DIR'])
@@ -18,6 +28,8 @@ if (is.dev && process.env['MP8_DATA_DIR'])
 const dataDir =
   (is.dev && process.env['MP8_DATA_DIR']) || join(app.getPath('documents'), 'MP8 Editor')
 const library = new Library(join(dataDir, 'dumps'))
+const firmware = new FirmwareService(join(dataDir, 'firmware'), midi, reader)
+const songsFile = join(dataDir, 'songs.json')
 const settingsFile = join(app.getPath('userData'), 'midi-ports.json')
 
 let mainWindow: BrowserWindow | null = null
@@ -85,16 +97,64 @@ function registerIpc(): void {
     if (dump.kind !== 'current') throw new Error('Only a Dump Current can be sent here')
     await midi.send(bytes, `Edit buffer: ${getName(dump.records[0])}`)
   })
-  ipcMain.handle('midi:writeAll', async (_e, bytes: Uint8Array, label: string) => {
+  ipcMain.handle('midi:writeAll', async (_e, bytes: Uint8Array, label: string, slots: number[]) => {
     const dump = parseDump(bytes)
     if (dump.kind !== 'all') throw new Error('writeAll needs a 256-setup Dump All')
-    if (midi.isBusy()) throw new Error('Another transfer is still running')
+    if (midi.isBusy() || reader.isBusy()) throw new Error('Another transfer is still running')
     if (!midi.getStatus().output) throw new Error('The MP8 output port is not open')
     // Keep the exact image before it goes out, so every write is reproducible.
     const entry = await library.save(`WRITE_DumpAll_${label}`, bytes)
-    const ms = await midi.send(bytes, `Writing 256 setups (${label})`)
-    return { file: entry.file, ms }
+    const startedAt = Date.now()
+    const setups = slots.map((slot) => ({ slot, record: dump.records[slot] }))
+    const single = await firmware.storeSetups(setups)
+    if (!single) await midi.send(bytes, `Writing 256 setups (${label})`)
+    return { file: entry.file, ms: Date.now() - startedAt, single }
   })
+  ipcMain.handle('midi:remote', (_e, action: RemoteAction) => firmware.remote(action))
+  ipcMain.handle('midi:readSetups', (_e, slots: number[]) => reader.readSetups(slots))
+  ipcMain.handle('midi:requestDump', async (_e, kind: 'current' | 'all') =>
+    receiveDump(await reader.readDump(kind))
+  )
+  ipcMain.handle('songs:load', async () => {
+    try {
+      return await readFile(songsFile, 'utf8')
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null
+      throw e
+    }
+  })
+  let saving: Promise<void> = Promise.resolve()
+  ipcMain.handle('songs:save', (_e, json: string) => {
+    checkSongsFile(JSON.parse(json))
+    // One at a time, and via a temporary file, so an interrupted save can't damage the old one.
+    const save = async (): Promise<void> => {
+      await writeFile(`${songsFile}.tmp`, json)
+      await rename(`${songsFile}.tmp`, songsFile)
+    }
+    saving = saving.then(save, save)
+    return saving
+  })
+  ipcMain.handle('firmware:status', () => firmware.getStatus())
+  ipcMain.handle('firmware:download', () => firmware.download())
+  ipcMain.handle('firmware:choose', async () => {
+    const options: Electron.OpenDialogOptions = {
+      title: 'MP8 firmware file',
+      filters: [{ name: 'MP8 firmware (MIDI file or ZIP)', extensions: ['mid', 'zip'] }],
+      properties: ['openFile']
+    }
+    const { filePaths } = mainWindow
+      ? await dialog.showOpenDialog(mainWindow, options)
+      : await dialog.showOpenDialog(options)
+    return filePaths[0] ? firmware.addFile(filePaths[0]) : null
+  })
+  ipcMain.handle('firmware:identify', () => firmware.identify())
+  ipcMain.handle('firmware:flash', (_e, id: FirmwareId, options?: FlashOptions) =>
+    firmware.flash(id, options)
+  )
+  ipcMain.handle('firmware:restart', (_e, update: boolean) => firmware.restart(update))
+  ipcMain.handle('firmware:restoreSettings', (_e, file: string) => firmware.restoreSettings(file))
+  ipcMain.handle('firmware:dismiss', () => firmware.dismiss())
+  firmware.on('status', (s) => broadcast('firmware:status', s))
   ipcMain.handle('library:dir', () => library.dir)
   ipcMain.handle('library:list', () => library.list())
   ipcMain.handle('library:read', (_e, file: string) => library.read(file))
@@ -106,7 +166,13 @@ function registerIpc(): void {
     shell.showItemInFolder(library.pathOf(file))
   )
 
-  midi.on('status', (s) => broadcast('midi:status', s))
+  let connected = false
+  midi.on('status', (s) => {
+    broadcast('midi:status', s)
+    if (s.connected === connected) return
+    connected = s.connected
+    void firmware.noticeMp8(connected)
+  })
   midi.on('activity', (m) => {
     midiLog.add('in', m)
     broadcast('midi:activity', m)
@@ -115,8 +181,12 @@ function registerIpc(): void {
     midiLog.add('out', bytes, isMp8Dump(bytes) ? { text: label } : undefined)
   )
   midi.on('progress', (p) => broadcast('midi:progress', p))
-  midi.on('sysex', async (bytes) => {
-    if (!isMp8Dump(bytes)) return midiLog.add('in', bytes)
+  midi.on('sysex', (bytes) => {
+    if (isMp8Dump(bytes)) receiveDump(bytes).catch(() => undefined)
+    else midiLog.add('in', bytes)
+  })
+
+  async function receiveDump(bytes: Uint8Array): Promise<LibraryEntry> {
     try {
       const dump = parseDump(bytes)
       const base =
@@ -128,22 +198,27 @@ function registerIpc(): void {
       const entry = await library.save(base, bytes)
       midiLog.add('in', bytes, { text: `Received ${base}`, file: entry.file })
       broadcast('midi:dump', { entry, bytes })
+      return entry
     } catch (e) {
       // Keep even a broken capture for inspection.
       await library.save('INVALID', bytes).catch(() => undefined)
       midiLog.add('in', bytes, { text: `Invalid MP8 dump: ${(e as Error).message}` })
       console.error('Received an invalid MP8 dump', e)
+      throw e
     }
-  })
+  }
 }
 
 app.whenReady().then(async () => {
   electronApp.setAppUserModelId('com.local.mp8editor')
   app.on('browser-window-created', (_, window) => optimizer.watchWindowShortcuts(window))
   await library.init()
+  // Before MIDI starts: a transfer from before a restart may still need the port.
+  await firmware.start()
   registerIpc()
   startAgentServer({
     midi,
+    firmware,
     log: midiLog,
     library,
     dataDir,

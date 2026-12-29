@@ -2,6 +2,10 @@ import { useMutation, useQuery, useQueryCache } from '@pinia/colada'
 import { ref } from 'vue'
 import type { MidiStatus } from '@shared/api'
 
+/** Electron puts "Error invoking remote method '…': Error: " in front of errors from main. */
+export const errorText = (e: unknown): string =>
+  (e as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
+
 export const keys = {
   library: ['library'] as const,
   libraryDir: ['library', 'dir'] as const

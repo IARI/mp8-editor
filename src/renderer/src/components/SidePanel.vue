@@ -14,6 +14,10 @@ const ago = (t: number): string => {
   const s = Math.round((Date.now() - t) / 1000)
   return s < 60 ? `${s}s` : s < 3600 ? `${Math.round(s / 60)}m` : `${Math.round(s / 3600)}h`
 }
+function open(key: string): void {
+  ui.songId = null
+  session.openDoc(key)
+}
 function showByte(o: number): void {
   ui.focusByte = o
   ui.tab = 'bytes'
@@ -75,14 +79,14 @@ function showByte(o: number): void {
         <h3>Not yet on the MP8</h3>
         <span class="muted small">{{ session.pending.length }}</span>
       </div>
-      <p v-if="!session.pending.length" class="muted small">All stored setups match the MP8.</p>
+      <p v-if="!session.pending.length" class="muted small">Everything is on the MP8.</p>
       <ul class="pending">
         <li
           v-for="d in session.pending"
           :key="d.key"
           :class="{ active: d.key === session.currentKey }"
         >
-          <button class="link" @click="session.openDoc(d.key)">
+          <button class="link" @click="open(d.key)">
             <b>{{ slotLabel(d.slot!) }}</b> {{ getName(d.record) }}
           </button>
           <span
@@ -91,7 +95,18 @@ function showByte(o: number): void {
             title="This slot also changed on the MP8 since you started editing"
             >MP8 changed</span
           >
-          <button class="icon-btn" title="Discard these changes" @click="session.discardDoc(d.key)">
+          <span
+            v-if="session.layout.has(d.slot!)"
+            class="muted small"
+            title="Kept up to date by a pedal song. Use Undo, or change the song."
+            ><span class="foot" aria-hidden="true">👣</span></span
+          >
+          <button
+            v-else
+            class="icon-btn"
+            title="Discard these changes"
+            @click="session.discardDoc(d.key)"
+          >
             ✕
           </button>
         </li>

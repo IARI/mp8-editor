@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { buildCurrentDump, slotLabel } from '@shared/mp8/sysex'
 import KeyboardMap from './KeyboardMap.vue'
 import ZoneMatrix from './ZoneMatrix.vue'
@@ -7,14 +7,26 @@ import SetupPanel from './SetupPanel.vue'
 import HexView from './HexView.vue'
 import { useSession } from '../stores/session'
 import { useUi } from '../stores/ui'
-import { useSaveDump } from '../queries'
+import { errorText, useSaveDump } from '../queries'
 
 const session = useSession()
 const ui = useUi()
 const { mutate: saveDump, isLoading: saving, data: savedEntry } = useSaveDump()
 
 const doc = computed(() => session.current!)
-const nameLen = computed(() => session.workingName.length)
+const nameLen = computed(() => (session.linked?.name ?? session.workingName).length)
+/** Songs the linked setup is used in, with the slots each of them takes. */
+const usedIn = computed(() => {
+  const link = session.linked
+  if (!link) return []
+  return session.songs.songs
+    .filter((s) => s.steps.includes(link.id))
+    .map((s) => ({
+      id: s.id,
+      name: s.name,
+      slots: link.slots.filter((slot) => session.layout.get(slot)?.song === s.id)
+    }))
+})
 const nameChanged = computed(() => session.changes.some((c) => c.label === 'Name'))
 
 function onName(e: Event): void {
@@ -23,6 +35,28 @@ function onName(e: Event): void {
 function onAssign(e: Event): void {
   const v = (e.target as HTMLSelectElement).value
   if (v !== '') session.assignToSlot(doc.value.key, Number(v))
+}
+
+/** Fetches what the MP8 has stored in this setup's slots. Edits made here stay. */
+const readResult = ref<{ text: string; ok: boolean } | null>(null)
+watch(
+  () => session.currentKey,
+  () => (readResult.value = null)
+)
+async function readSetup(): Promise<void> {
+  const slots = session.linked?.slots ?? [doc.value.slot!]
+  readResult.value = null
+  try {
+    const changed = await session.readSlots(slots)
+    readResult.value = {
+      ok: true,
+      text: changed.length
+        ? `Changed on the MP8, now updated here: ${changed.map(slotLabel).join(', ')}`
+        : 'The MP8 holds what this editor last knew.'
+    }
+  } catch (e) {
+    readResult.value = { ok: false, text: errorText(e) }
+  }
 }
 
 function snapshot(): void {
@@ -45,7 +79,7 @@ function snapshot(): void {
         <div class="name-wrap" :class="{ changed: nameChanged }">
           <input
             class="name-input"
-            :value="session.workingName"
+            :value="session.linked?.name ?? session.workingName"
             maxlength="14"
             spellcheck="false"
             title="Setup name (14 characters, plain ASCII)"
@@ -56,7 +90,9 @@ function snapshot(): void {
         <span v-if="session.changes.length" class="badge"
           >{{ session.changes.length }} changed</span
         >
-        <span v-else class="muted small">matches the stored setup</span>
+        <span v-else class="muted small">{{
+          session.linked ? 'no changes' : 'matches the stored setup'
+        }}</span>
       </div>
 
       <div class="head-actions">
@@ -64,8 +100,8 @@ function snapshot(): void {
           Put into slot
           <select @change="onAssign">
             <option value="">choose…</option>
-            <option v-for="(n, i) in session.storedNames" :key="i" :value="i">
-              {{ slotLabel(i) }} {{ n }}
+            <option v-for="s in session.setupList" :key="s.slot" :value="s.slot">
+              {{ slotLabel(s.slot) }} {{ s.name }}
             </option>
           </select>
         </label>
@@ -80,6 +116,15 @@ function snapshot(): void {
           </button>
         </div>
         <button
+          v-if="doc.slot !== null"
+          class="btn"
+          :disabled="session.reading || session.writing"
+          title="Check what the MP8 has stored for this setup. Your edits here stay. Needs the MP8 Editor firmware."
+          @click="readSetup"
+        >
+          {{ session.reading ? 'Reading…' : 'Read from MP8' }}
+        </button>
+        <button
           class="btn"
           :disabled="saving"
           title="Save this version as a .syx file in the history"
@@ -88,6 +133,21 @@ function snapshot(): void {
           Save snapshot
         </button>
       </div>
+    </div>
+    <div v-if="session.linked" class="linked-note">
+      <b
+        >One setup in {{ session.linked.slots.length }}
+        {{ session.linked.slots.length === 1 ? 'slot' : 'slots' }}</b
+      >
+      ({{ session.linked.slots.map(slotLabel).join(', ') }}). Edits here change every copy.
+      <template v-if="!ui.songId">
+        <button v-for="s in usedIn" :key="s.id" class="link" @click="ui.songId = s.id">
+          <span class="foot" aria-hidden="true">👣</span> {{ s.name }}
+        </button>
+      </template>
+    </div>
+    <div v-if="readResult" class="small saved-note" :class="readResult.ok ? 'muted' : 'error'">
+      {{ readResult.text }}
     </div>
     <div v-if="savedEntry" class="muted small saved-note">
       Snapshot saved as {{ savedEntry.file }}

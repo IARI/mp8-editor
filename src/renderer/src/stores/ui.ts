@@ -2,13 +2,17 @@ import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { useLocalStorage } from '@vueuse/core'
 
-export type Dialog = 'write' | 'merge' | 'quickOpen' | 'receive' | null
+export type Dialog = 'write' | 'merge' | 'quickOpen' | 'receive' | 'firmware' | null
 
 /** View state that is not part of the setup data. */
 export const useUi = defineStore('ui', () => {
   /** Focused note cell: clicking a key or playing a note on the MP8 sets it. */
   const noteTarget = ref<{ id: string; set: (note: number) => void } | null>(null)
   const dialog = ref<Dialog>(null)
+  /** Go to setup (Ctrl+P) hands the chosen slot to this instead of opening it. */
+  const pickSetup = ref<((slot: number) => void) | null>(null)
+  /** The song shown above the setup editor. */
+  const songId = ref<string | null>(null)
   const tab = ref<'matrix' | 'bytes'>('matrix')
   /** Which halves of each zone the matrix shows. */
   const parts = ref<'both' | 'internal' | 'external'>('both')
@@ -31,6 +35,8 @@ export const useUi = defineStore('ui', () => {
   return {
     noteTarget,
     dialog,
+    pickSetup,
+    songId,
     tab,
     parts,
     diffOnly,

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { slotLabel } from '@shared/mp8/sysex'
 import { useSession } from '../stores/session'
 import { useUi } from '../stores/ui'
@@ -10,11 +10,16 @@ const q = ref('')
 const active = ref(0)
 const input = ref<HTMLInputElement | null>(null)
 onMounted(() => input.value?.focus())
+onUnmounted(() => (ui.pickSetup = null))
 
 /** Subsequence match on "6-8-C Afrika"; slot syntax and name prefixes rank first. */
 const matches = computed(() => {
   const query = q.value.trim().toLowerCase()
-  const all = session.storedNames.map((n, i) => ({ i, text: `${slotLabel(i)} ${n}`, n }))
+  const all = session.setupList.map(({ slot, name }) => ({
+    i: slot,
+    text: `${slotLabel(slot)} ${name}`,
+    n: name
+  }))
   if (!query) return all.slice(0, 50)
   const scored: { i: number; text: string; n: string; score: number }[] = []
   for (const x of all) {
@@ -34,7 +39,12 @@ const matches = computed(() => {
 })
 
 function open(i: number): void {
-  session.openSlot(i)
+  const pick = ui.pickSetup
+  if (pick) pick(i)
+  else {
+    ui.songId = null
+    session.openSlot(i)
+  }
   ui.dialog = null
 }
 function onKey(e: KeyboardEvent): void {
@@ -55,7 +65,9 @@ function onKey(e: KeyboardEvent): void {
       <input
         ref="input"
         v-model="q"
-        placeholder="Go to setup: name or 6-8-C…"
+        :placeholder="
+          ui.pickSetup ? 'Choose a setup: name or 6-8-C…' : 'Go to setup: name or 6-8-C…'
+        "
         spellcheck="false"
         @input="active = 0"
         @keydown="onKey"

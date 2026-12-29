@@ -9,7 +9,8 @@ export default defineConfig({
       rollupOptions: {
         input: {
           index: resolve('src/main/index.ts'),
-          midiWriter: resolve('src/main/midiWriter.ts')
+          midiWriter: resolve('src/main/midiWriter.ts'),
+          firmwareFlasher: resolve('src/main/firmware/flasher.ts')
         }
       }
     }

@@ -3,6 +3,9 @@ import { onMounted, onUnmounted, watch } from 'vue'
 import { useQueryCache } from '@pinia/colada'
 import TopBar from './components/TopBar.vue'
 import CaptureList from './components/CaptureList.vue'
+import SongList from './components/SongList.vue'
+import SongEditor from './components/SongEditor.vue'
+import Mp8Edits from './components/Mp8Edits.vue'
 import SlotGrid from './components/SlotGrid.vue'
 import SetupEditor from './components/SetupEditor.vue'
 import SidePanel from './components/SidePanel.vue'
@@ -10,15 +13,20 @@ import WriteDialog from './components/WriteDialog.vue'
 import MergeDialog from './components/MergeDialog.vue'
 import QuickOpen from './components/QuickOpen.vue'
 import ReceiveDialog from './components/ReceiveDialog.vue'
+import FirmwareDialog from './components/FirmwareDialog.vue'
 import { keys, useLibraryList } from './queries'
+import { useFirmware } from './stores/firmware'
 import { useSession } from './stores/session'
+import { useSongs } from './stores/songs'
 import { useTransfer } from './stores/transfer'
 import { useUi } from './stores/ui'
 import { useAgentCommands } from './agent'
 
 const session = useSession()
+const songs = useSongs()
 const transfer = useTransfer()
 const ui = useUi()
+const firmware = useFirmware()
 const runAgentCommand = useAgentCommands()
 const cache = useQueryCache()
 const { data: library } = useLibraryList()
@@ -33,6 +41,7 @@ const stopInit = watch(library, async (entries) => {
   if (!entries) return
   stopInit()
   const all = entries.find((e) => e.kind === 'all')
+  await session.loadSongs()
   if (all) await session.loadBase(all)
   const last = localStorage.getItem(CURRENT_KEY)
   if (last && session.docs.has(last)) session.openDoc(last)
@@ -44,6 +53,14 @@ watch(
   (k) => k && localStorage.setItem(CURRENT_KEY, k)
 )
 
+// The MP8 needs attention after a firmware transfer, also if the dialog was closed meanwhile.
+watch(
+  () => firmware.job?.phase,
+  (phase) => {
+    if (phase === 'done' || phase === 'error') ui.dialog = 'firmware'
+  }
+)
+
 const offs: (() => void)[] = []
 onMounted(() => {
   offs.push(
@@ -51,6 +68,7 @@ onMounted(() => {
     window.mp8.midi.onDump(async ({ entry, bytes }) => {
       cache.invalidateQueries({ key: keys.library })
       transfer.received(entry.kind)
+      if (entry.kind === 'current') ui.songId = null
       await session.onReceived(entry, bytes)
     }),
     // Note-ons light up the keyboard map and feed MIDI learn for a focused note cell.
@@ -109,10 +127,13 @@ function onKey(e: KeyboardEvent): void {
   <div class="app">
     <TopBar />
     <aside class="sidebar">
+      <SongList />
       <SlotGrid />
       <CaptureList />
     </aside>
     <main class="main">
+      <Mp8Edits />
+      <SongEditor v-if="songs.current" :key="songs.current.id" :song="songs.current" />
       <SetupEditor v-if="session.working" />
       <div v-else class="empty">
         <h2>No setup loaded yet</h2>
@@ -130,5 +151,6 @@ function onKey(e: KeyboardEvent): void {
     <MergeDialog v-if="ui.dialog === 'merge' && session.current?.slot != null" />
     <QuickOpen v-if="ui.dialog === 'quickOpen'" />
     <ReceiveDialog v-if="ui.dialog === 'receive'" />
+    <FirmwareDialog v-if="ui.dialog === 'firmware'" />
   </div>
 </template>

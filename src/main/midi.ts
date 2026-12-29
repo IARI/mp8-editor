@@ -56,6 +56,9 @@ export class MidiService extends EventEmitter<Events> {
   private active: Job | null = null
   private nextId = 1
   private outputError: string | null = null
+  /** Set while the firmware flasher owns the ports. */
+  private held = false
+  private onClosed: (() => void) | null = null
 
   start(wantedInput: string | null, wantedOutput: string | null): void {
     this.wantedInput = wantedInput
@@ -78,7 +81,24 @@ export class MidiService extends EventEmitter<Events> {
   }
 
   isBusy(): boolean {
-    return !!this.active || this.queue.length > 0
+    return this.held || !!this.active || this.queue.length > 0
+  }
+
+  /** Closes both ports and keeps them closed until release(), for the firmware flasher. */
+  async hold(): Promise<void> {
+    if (this.isBusy()) throw new Error('Another transfer is still running')
+    this.held = true
+    this.closeInput()
+    if (!this.writer) return
+    const closed = new Promise<void>((resolve) => (this.onClosed = resolve))
+    this.post({ type: 'close' })
+    await closed
+  }
+
+  release(): void {
+    if (!this.held) return
+    this.held = false
+    if (this.timer) this.poll()
   }
 
   select(input: string | null, output: string | null): MidiStatus {
@@ -89,6 +109,11 @@ export class MidiService extends EventEmitter<Events> {
     this.writerOutput = null
     this.poll()
     return this.status
+  }
+
+  /** Opens the ports anew: after the MP8 has restarted, the old ones may be dead. */
+  reopen(): void {
+    if (this.timer && !this.isBusy()) this.select(this.wantedInput, this.wantedOutput)
   }
 
   /** Sends one MP8 dump. Resolves with the time the driver took. */
@@ -186,6 +211,8 @@ export class MidiService extends EventEmitter<Events> {
       this.writer = null
       this.writerOutput = null
       this.openingOutput = null
+      this.onClosed?.()
+      this.onClosed = null
       this.activeFinish?.(new Error('MIDI writer stopped unexpectedly'))
       for (const j of this.queue.splice(0)) j.reject(new Error('MIDI writer stopped unexpectedly'))
       setTimeout(() => {
@@ -213,6 +240,9 @@ export class MidiService extends EventEmitter<Events> {
         break
       case 'closed':
         this.writerOutput = null
+        this.openingOutput = null
+        this.onClosed?.()
+        this.onClosed = null
         this.publish()
         break
       case 'sent':
@@ -268,13 +298,13 @@ export class MidiService extends EventEmitter<Events> {
 
     try {
       if (this.status.input && this.status.input !== inName) this.closeInput()
-      if (inName && !this.input) this.openInput(inputs.indexOf(inName), inName)
+      if (inName && !this.input && !this.held) this.openInput(inputs.indexOf(inName), inName)
     } catch (e) {
       error = `Could not open MIDI input: ${(e as Error).message}`
       this.closeInput()
     }
     // Never touch the output port while a transfer is running.
-    if (!this.active) {
+    if (!this.active && !this.held) {
       if (this.writerOutput && this.writerOutput !== outName) {
         this.post({ type: 'close' })
         this.writerOutput = null

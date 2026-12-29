@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
-import type { MidiStatus, Mp8Api, ReceivedDump, SendProgress } from '../shared/api'
+import type { FirmwareStatus, MidiStatus, Mp8Api, ReceivedDump, SendProgress } from '../shared/api'
 
 function subscribe<T>(channel: string, cb: (payload: T) => void): () => void {
   const listener = (_e: IpcRendererEvent, payload: T): void => cb(payload)
@@ -12,11 +12,18 @@ const api: Mp8Api = {
     status: () => ipcRenderer.invoke('midi:status'),
     select: (input, output) => ipcRenderer.invoke('midi:select', input, output),
     sendCurrent: (bytes) => ipcRenderer.invoke('midi:sendCurrent', bytes),
-    writeAll: (bytes, label) => ipcRenderer.invoke('midi:writeAll', bytes, label),
+    writeAll: (bytes, label, slots) => ipcRenderer.invoke('midi:writeAll', bytes, label, slots),
+    remote: (action) => ipcRenderer.invoke('midi:remote', action),
+    readSetups: (slots) => ipcRenderer.invoke('midi:readSetups', slots),
+    requestDump: (kind) => ipcRenderer.invoke('midi:requestDump', kind),
     onStatus: (cb) => subscribe<MidiStatus>('midi:status', cb),
     onDump: (cb) => subscribe<ReceivedDump>('midi:dump', cb),
     onProgress: (cb) => subscribe<SendProgress>('midi:progress', cb),
     onActivity: (cb) => subscribe<number[]>('midi:activity', cb)
+  },
+  songs: {
+    load: () => ipcRenderer.invoke('songs:load'),
+    save: (json) => ipcRenderer.invoke('songs:save', json)
   },
   library: {
     dir: () => ipcRenderer.invoke('library:dir'),
@@ -24,6 +31,17 @@ const api: Mp8Api = {
     read: (file) => ipcRenderer.invoke('library:read', file),
     save: (baseName, bytes) => ipcRenderer.invoke('library:save', baseName, bytes),
     reveal: (file) => ipcRenderer.invoke('library:reveal', file)
+  },
+  firmware: {
+    status: () => ipcRenderer.invoke('firmware:status'),
+    download: () => ipcRenderer.invoke('firmware:download'),
+    choose: () => ipcRenderer.invoke('firmware:choose'),
+    identify: () => ipcRenderer.invoke('firmware:identify'),
+    flash: (id, options) => ipcRenderer.invoke('firmware:flash', id, options),
+    restart: (update) => ipcRenderer.invoke('firmware:restart', update),
+    restoreSettings: (file) => ipcRenderer.invoke('firmware:restoreSettings', file),
+    dismiss: () => ipcRenderer.invoke('firmware:dismiss'),
+    onStatus: (cb) => subscribe<FirmwareStatus>('firmware:status', cb)
   },
   agent: {
     onRequest: (handler) => {

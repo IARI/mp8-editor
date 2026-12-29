@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useMidiStatus } from '../queries'
+import { useFirmware } from '../stores/firmware'
 import { useSession } from '../stores/session'
 import { useTransfer } from '../stores/transfer'
 import { useUi } from '../stores/ui'
@@ -9,6 +10,7 @@ const status = useMidiStatus()
 const session = useSession()
 const transfer = useTransfer()
 const ui = useUi()
+const firmware = useFirmware()
 
 const activity = ref(false)
 let activityTimer: ReturnType<typeof setTimeout> | undefined
@@ -35,14 +37,21 @@ async function applyPorts(): Promise<void> {
   showPorts.value = false
 }
 
+function openFirmware(): void {
+  showPorts.value = false
+  ui.dialog = 'firmware'
+}
+
 const connectionLabel = computed(() => {
   const s = status.value
+  if (firmware.active) return 'Updating the MP8'
   if (s.connected) return 'MP8 connected'
   if (s.input || s.output) return 'MP8 partly connected'
   return 'MP8 not found'
 })
 
 const busy = computed(() => session.writing || !!transfer.send)
+const bar = computed(() => firmware.bar ?? transfer.bar)
 const undoLabel = computed(() => session.undoStack.at(-1)?.label)
 const redoLabel = computed(() => session.redoStack.at(-1)?.label)
 
@@ -68,7 +77,7 @@ watch(flash, (f) => {
       <button
         class="pill"
         :class="{ ok: status.connected, bad: !status.connected }"
-        :title="`In: ${status.input ?? '—'} · Out: ${status.output ?? '—'}. Click to choose ports.`"
+        :title="`In: ${status.input ?? '—'} · Out: ${status.output ?? '—'}. Click for ports and firmware.`"
         @click="openPorts"
       >
         <span class="led" :class="{ on: activity }" />
@@ -103,6 +112,7 @@ watch(flash, (f) => {
           </select>
         </label>
         <button class="btn primary" @click="applyPorts">Apply</button>
+        <button class="btn" @click="openFirmware">MP8 firmware…</button>
       </div>
     </div>
 
@@ -158,17 +168,18 @@ watch(flash, (f) => {
       </button>
     </div>
 
-    <div class="progress" :class="transfer.bar?.tone">
+    <div class="progress" :class="bar?.tone">
       <div
-        v-if="transfer.bar"
+        v-if="bar"
         class="progress-fill"
-        :class="{ indeterminate: transfer.bar.fraction === null }"
-        :style="transfer.bar.fraction !== null ? { width: transfer.bar.fraction * 100 + '%' } : {}"
+        :class="{ indeterminate: bar.fraction === null }"
+        :style="bar.fraction !== null ? { width: bar.fraction * 100 + '%' } : {}"
       />
     </div>
-    <div v-if="transfer.bar" class="progress-text">
-      {{ transfer.bar.text }}
-      <button v-if="transfer.expecting" class="link small" @click="transfer.cancelExpect()">
+    <div v-if="bar" class="progress-text">
+      {{ bar.text }}
+      <button v-if="firmware.active" class="link small" @click="openFirmware">details</button>
+      <button v-else-if="transfer.expecting" class="link small" @click="transfer.cancelExpect()">
         cancel
       </button>
     </div>

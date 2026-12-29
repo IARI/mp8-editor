@@ -22,12 +22,29 @@ the setups over USB-MIDI, visualizes them and edits them live.
   move together while they match. With a note cell focused, click a key or play the MP8 to set it.
 - **Drafts and undo:** every slot keeps its own edits (saved across restarts); Ctrl+Z / Ctrl+Y
   over all edits, including received dumps and merges.
-- **Write to MP8:** stores the changed slots on the instrument (sent as one Dump All, about 35 s,
-  with a progress bar). The image is saved before sending, and a following Dump All from the MP8
-  is compared byte for byte.
+- **Write to MP8:** stores the changed slots on the instrument. With the MP8 Editor firmware (V2.15
+  Editor 5 or later) a few setups are stored one by one and read back; otherwise all 256 are sent as
+  one Dump All (about 35 s, with a progress bar). The full image is saved before sending.
+- **Read single setups** (_Read from MP8_): fetches only the slots of the open setup, 0.2 s each.
+  Writing uses the same to look for changes made on the MP8 meanwhile, and to check the result.
+  Needs the MP8 Editor firmware (V2.15Y or later); Kawai's firmware can't be asked for anything.
+- **Pedal songs:** put setups into playing order and step through them with a foot switch (SYSTEM →
+  Foot SW → Setup+). The MP8 can only step to the next slot, so the app stores repeated setups
+  several times, finds consecutive slots (it only takes over factory MIDI templates that exist more
+  than once) and keeps the copies linked: one edit changes them all. Songs are saved in
+  `Documents/MP8 Editor/songs.json`.
+- **Pedal loops:** with the MP8 Editor firmware (V2.15Z or later), _Pedal goes to_ sends the foot
+  switch to any setup instead of the next slot, e.g. back and forth between two. Songs can start
+  over after their last part. From V2.15 Editor 5 on, a second press within 0.3 s is ignored, and
+  holding the pedal for a second goes back one part (passing through the next one, as the MP8 only
+  notices after a second that it is held). _Try on the MP8_ does the same from the editor.
 - **Apply changes to other setups:** a three-way merge carries the edits made to one setup over to
   related ones (e.g. Afrika → Afrika Solo) while they keep their own differences.
 - **Live mode:** each edit is sent to the MP8's edit buffer right away (throttled while dragging).
+- **MP8 firmware** (click the connection status, then _MP8 firmware…_): installs the editor's own
+  firmware, Kawai's original 2.15 or a firmware file of your choice. From V2.15 Editor 4 on, updates run by
+  themselves, including update mode, restart and check; before that, the editor guides through them.
+  The system settings are saved and kept. See [Custom firmware](#custom-firmware).
 - Ctrl+P quick switcher, raw byte inspector and an "undecoded bytes" view for working out the rest.
 
 ## What we know about the MP8's SysEx
@@ -62,12 +79,48 @@ pnpm build:win
 ```
 
 The main process checks everything that goes to the instrument: well-formed MP8 setup dumps, and
-for agents also short raw messages. Firmware updates and other bulk data are never sent.
+for agents also short raw messages. Firmware only goes out through the firmware service, never as a
+raw message.
+
+## Custom firmware
+
+Unofficial, at your own risk. The editor downloads Kawai's MP8 2.15 update from Kawai (it is
+copyrighted, so never commit it or a modified copy), checks its hash, and changes only the bytes
+listed in [`patches.ts`](src/main/firmware/patches.ts). The result is the "MP8 Editor firmware".
+
+- **Adding a change:** add an entry to `PATCHES`, and change the version text so the display tells the
+  releases apart. The build stops if the original bytes don't match.
+- **Other firmware files:** accepted if everything around the firmware itself (addresses, order,
+  timing) is identical to Kawai's file. `tools/firmware/cli.mts repack` makes such files.
+- **Version screen:** the dialog reads what the MP8 will show (switched on with STORE held) from
+  the firmware itself, by following the code that draws that screen.
+- **What can't be changed:** the address and length in Kawai's file, the flash erase/write routines
+  and the start-up marker ([`codec.ts`](src/main/firmware/codec.ts) enforces this). The update does
+  not cover the MP8's boot area, which holds the updater.
+- **Sending** takes 400 s at Kawai's recommended pace and runs as its own process
+  ([`flasher.ts`](src/main/firmware/flasher.ts)), so closing or restarting the editor doesn't cut it
+  short. No other MIDI goes out meanwhile. The sender first asks whether the MP8 is there (Kawai's own start
+  message gets no answer). The MP8 then confirms the erase and every packet: damaged packets are sent
+  again, and anything else that goes wrong stops the transfer.
+- **By itself:** V2.15 Editor 4 and later restart on request, also into update mode
+  ([`restart.s`](tools/firmware/asm/restart.s)). The updater in flash stays Kawai's: only its copy in
+  RAM learns to restart the MP8 at the end. Holding 6, 7 and 8 of the upper row while switching on
+  works with any firmware, even a broken one, because the MP8 checks it before the main program.
+- **System settings** lie in the area that an update overwrites. The editor reads them (V2.15Y or
+  later), keeps them in `Documents/MP8 Editor/firmware/settings-*.bin`, and puts them into the
+  firmware it sends. It can also store them on their own
+  ([`settings.s`](tools/firmware/asm/settings.s)).
+- **Foot switch, storing and remote control:** [`pedal.s`](tools/firmware/asm/pedal.s),
+  [`store.s`](tools/firmware/asm/store.s) (does what the STORE button does) and
+  [`remote.s`](tools/firmware/asm/remote.s) explain what the editor's firmware adds there.
+- **Going back:** send _Kawai 2.15 (original)_.
+- `tools/firmware/cli.mts` unpacks and repacks images for working out new changes. The firmware
+  tests need `tools/firmware/images/MP8_PG215.mid` and skip without it.
 
 ## Control by agents (MCP and CLI)
 
-An agent can use the running editor: read and edit setups, send test dumps, watch the MIDI
-traffic, take screenshots. The app keeps the MIDI port, so nothing has to be closed, and
+An agent can use the running editor: read and edit setups, build pedal songs, send test dumps, watch
+the MIDI traffic, take screenshots. The app keeps the MIDI port, so nothing has to be closed, and
 agent edits appear in the edit history, where they can be undone.
 
 ```sh
@@ -83,6 +136,10 @@ The MCP server offers the same commands as tools. Command: `node`, argument: the
 - The commands are defined in [`src/shared/agent.ts`](src/shared/agent.ts). The app listens on the
   named pipe `\\.\pipe\mp8-editor`, which only accepts requests from the same Windows user.
 - `buffer_send` only changes the setup being played. `mp8_write` stores setups permanently.
+- `firmware_flash` replaces the MP8's firmware: by itself if the MP8 runs V2.15 Editor 4 or later, else the
+  user has to put it into update mode first. `mp8_system` tells which, restarts the MP8, and saves
+  and restores its system settings. `mp8_remote` chooses setups on it, presses the foot switch and
+  tells what it plays, e.g. to test a pedal loop.
 - For tests, `MP8_DATA_DIR=<dir>` and `MP8_AGENT_PIPE=<name>` run a second, separate instance.
 
 ## License

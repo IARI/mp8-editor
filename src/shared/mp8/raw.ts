@@ -4,6 +4,10 @@ import { CC_NAMES, ccName, noteName } from './layout'
 /** Too short for a setup dump, also in the older Kawai formats that the MP8 still accepts. */
 const MAX_SYSEX = 64
 const FN_FIRMWARE_UPDATE = 0x70
+/** Reading memory. The dump request (02) is left out: it hangs an MP8 with firmware V2.15Y. */
+const OWN_READ = [0x7d, 0x4d, 0x50, 0x38, 0x01]
+/** Choosing setups and the foot switch, for testing exact timing; else use mp8_remote. */
+const OWN_REMOTE = [0x7d, 0x4d, 0x50, 0x38, 0x06]
 
 /**
  * Decides which raw messages may go to the MP8; throws for all others. Bulk data and firmware
@@ -23,6 +27,8 @@ export function checkRawMessage(m: Uint8Array, experimental: boolean): void {
     throw new Error('Not exactly one complete SysEx message')
   if (m.length > MAX_SYSEX) throw new Error(`Raw SysEx is limited to ${MAX_SYSEX} bytes`)
   if (m[1] === 0x7e || m[1] === 0x7f) return
+  const starts = (prefix: number[]): boolean => prefix.every((b, i) => m[i + 1] === b)
+  if (starts(OWN_READ) || (experimental && starts(OWN_REMOTE))) return
   if (m[1] !== KAWAI_ID) throw new Error('Only universal and Kawai SysEx can be sent')
   // F0 40 <channel> <function> …; update messages use F0 40 7F 70.
   if (m[2] > 0x0f || m[3] === FN_FIRMWARE_UPDATE)

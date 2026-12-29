@@ -40,12 +40,16 @@ describe('agent commands in the editor window', () => {
     vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => undefined })
     vi.stubGlobal('window', {
       mp8: {
+        songs: { load: async () => null, save: async () => undefined },
         library: {
           list: async () => [entry('dump.syx', 'current'), entry('written.syx', 'all')],
           read: async (f: string) => files[f]
         },
         midi: {
           sendCurrent: async (b: Uint8Array) => void sent.push(parseDump(b)),
+          readSetups: async () => {
+            throw new Error('no answer') // Kawai's firmware
+          },
           writeAll: async (b: Uint8Array) => {
             sent.push(parseDump(b))
             return { file: 'written.syx', ms: 1 }
@@ -56,6 +60,7 @@ describe('agent commands in the editor window', () => {
     setActivePinia(createPinia())
     const session = useSession()
     session.live = false
+    await session.loadSongs()
     await session.loadBase(entry('all.syx', 'all'), makeStored())
     session.openSlot(0)
     const run = useAgentCommands()

@@ -8,6 +8,8 @@ const ui = useUi()
 
 function start(kind: ExpectKind): void {
   transfer.expect(kind)
+  // Only the editor's own firmware reacts; with Kawai's, the user starts the dump on the panel.
+  if (kind !== 'sounds') void window.mp8.midi.requestDump(kind).catch(() => undefined)
   ui.dialog = null
 }
 </script>
@@ -15,9 +17,9 @@ function start(kind: ExpectKind): void {
 <template>
   <Modal title="Receive from the MP8" @close="ui.dialog = null">
     <p class="muted">
-      The MP8 can't be asked for its data over MIDI, so start the dump on the instrument: press
-      <b>SYSTEM</b>, go to the <b>Dump</b> page, pick the type below and confirm. Every dump is
-      saved to History automatically, even without this dialog.
+      With the MP8 Editor firmware (V2.15Y or later), the editor fetches setups by itself. Otherwise
+      pick the type here, then start it on the instrument: press <b>SYSTEM</b>, go to the
+      <b>Dump</b> page and confirm. Every dump is saved to History automatically.
     </p>
     <div class="receive-options">
       <button class="option" @click="start('all')">

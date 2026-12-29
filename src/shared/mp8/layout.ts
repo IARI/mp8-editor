@@ -11,6 +11,8 @@
  * MP8 (firmware 2.15); where the device differs from the manual, the device wins (noted inline).
  */
 
+import { PEDAL_OFFSETS } from './pedal'
+
 export type SectionKind = 'internal' | 'external'
 export type FieldFormat =
   | 'level'
@@ -781,6 +783,24 @@ export const GLOBAL_SECTION: SectionDef = {
       confidence: 'documented',
       hint: 'Every setup stores 127 here, presumably "default" (CC1).'
     },
+    // One value in two bytes; see pedal.ts.
+    ...(
+      [
+        ['pedalHigh', PEDAL_OFFSETS[0], 1],
+        ['pedalLow', PEDAL_OFFSETS[1], 127]
+      ] as const
+    ).map(([key, rel, max]): FieldDef => ({
+      key,
+      label: 'Pedal goes to',
+      rel,
+      min: 0,
+      max,
+      format: 'raw',
+      special: NOT_SET,
+      group: 'pedals',
+      confidence: 'verified',
+      hint: 'With SYSTEM > Foot SW > Setup+, the foot switch goes to this setup instead of the next slot. Needs the MP8 Editor firmware, V2.15Z or later.'
+    })),
     {
       key: 'leftPedal',
       label: 'Left pedal',
@@ -941,6 +961,7 @@ export function sectionById(id: string): SectionDef {
 
 /** Absolute offsets that belong to the same unit as `offset` (itself included). */
 export function compositeOffsets(offset: number): number[] {
+  if ((PEDAL_OFFSETS as readonly number[]).includes(offset)) return [...PEDAL_OFFSETS]
   const hit = fieldAt(offset)
   if (!hit) return [offset]
   const group = COMPOSITES[hit.section.kind]?.find((g) => g.includes(hit.field.key))

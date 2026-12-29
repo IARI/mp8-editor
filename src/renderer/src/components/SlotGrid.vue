@@ -13,6 +13,13 @@ watch(activeIndex, (i) => {
   if (i !== null && i !== undefined) bank.value = Math.floor(i / 32) + 1
 })
 
+/** Set while a linked setup is open: all its copies light up. */
+const activeSetup = computed(() => session.linked?.id)
+function open(index: number): void {
+  ui.songId = null
+  session.openSlot(index)
+}
+
 const bankPending = computed(() => {
   const counts = Array(9).fill(0)
   for (const s of session.pendingSlots) counts[Math.floor(s / 32) + 1]++
@@ -26,8 +33,10 @@ const rows = computed(() =>
       const index = (bank.value - 1) * 32 + n * 4 + v
       return {
         index,
-        name: session.storedNames[index] ?? '',
-        pending: session.pendingSlots.has(index)
+        name: session.slotNames[index] ?? '',
+        pending: session.pendingSlots.has(index),
+        song: session.layout.get(index)?.song,
+        copy: !!activeSetup.value && session.layout.get(index)?.setup === activeSetup.value
       }
     })
   )
@@ -68,11 +77,11 @@ const rows = computed(() =>
             v-for="cell in row"
             :key="cell.index"
             class="cell"
-            :class="{ active: cell.index === activeIndex, pending: cell.pending }"
-            :title="`${slotLabel(cell.index)}  ${cell.name}${cell.pending ? '  (changed, not written yet)' : ''}`"
-            @click="session.openSlot(cell.index)"
+            :class="{ active: cell.index === activeIndex, pending: cell.pending, copy: cell.copy }"
+            :title="`${slotLabel(cell.index)}  ${cell.name}${cell.song ? '  (part of a pedal song)' : ''}${cell.pending ? '  (changed, not written yet)' : ''}`"
+            @click="open(cell.index)"
           >
-            {{ cell.name }}
+            <span v-if="cell.song" class="foot" aria-hidden="true">👣</span>{{ cell.name }}
           </button>
         </template>
       </div>

@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { computed, ref, shallowRef, triggerRef, watch } from 'vue'
+import { computed, markRaw, ref, shallowRef, triggerRef, watch } from 'vue'
 import { useDebounceFn, useThrottleFn } from '@vueuse/core'
 import {
   NAME_LENGTH,
@@ -26,6 +26,19 @@ import {
 } from '@shared/mp8/layout'
 import { writeLinkedField } from '@shared/mp8/edit'
 import { mergeSetup, type ConflictChoice } from '@shared/mp8/merge'
+import {
+  checkSongsFile,
+  emptySongs,
+  layoutOf,
+  mainSlot,
+  planChange,
+  slotsOf,
+  type Placement,
+  type SongMeta,
+  type SongState,
+  type SongsFile
+} from '@shared/mp8/songs'
+import { PEDAL_OFFSETS, forSlot, pedalTarget, setPedalTarget } from '@shared/mp8/pedal'
 import type { LibraryEntry } from '@shared/api'
 
 /**
@@ -55,12 +68,15 @@ export interface Command {
   patches: Patch[]
   time: number
   coalesce?: string
+  /** Set when the step changed songs; undo and redo restore the whole song state. */
+  songs?: { before: SongState; after: SongState }
 }
 
-export interface VerifyResult {
-  ok: boolean
-  differing: number[]
-  time: number
+/** A linked setup that a received dump shows was changed and stored on the MP8 itself. */
+export interface Mp8Edit {
+  setup: string
+  slot: number
+  record: Uint8Array
 }
 
 const DRAFTS_KEY = 'mp8.drafts.v1'
@@ -71,7 +87,6 @@ export const useSession = defineStore('session', () => {
   /** The Dump All the stored setups come from (received, or the image the app last wrote). */
   const baseEntry = ref<LibraryEntry | null>(null)
   const baseLabel = ref<string>('')
-  const baseUnverified = ref(false)
   const stored = shallowRef<Uint8Array[] | null>(null)
   const docs = shallowRef(new Map<string, Doc>())
   const currentKey = ref<string | null>(null)
@@ -91,8 +106,17 @@ export const useSession = defineStore('session', () => {
   const buffer = ref<{ key: string; rev: number; via: 'sent' | 'received' } | null>(null)
 
   const writing = ref(false)
-  const verifyExpected = shallowRef<Uint8Array | null>(null)
-  const lastVerify = ref<VerifyResult | null>(null)
+
+  /**
+   * Songs tie several slots to one setup. Slot documents stay the drafts that get written; every
+   * edit of a linked slot is applied to all slots of its setup, so they can't drift apart.
+   */
+  const songs = shallowRef<SongState>(emptySongs())
+  const songMeta = shallowRef<SongMeta>({ bases: {}, written: {} })
+  const songsReady = ref(false)
+  const songsError = ref<string | null>(null)
+  const mp8Edits = shallowRef<Mp8Edit[]>([])
+  const layout = computed(() => layoutOf(songs.value))
 
   // ---------------------------------------------------------------- queries
 
@@ -116,10 +140,50 @@ export const useSession = defineStore('session', () => {
   function recordAt(slot: number): Uint8Array {
     return docs.value.get(slotKey(slot))?.record ?? stored.value![slot]
   }
+  const slotNames = computed(() => {
+    void rev.value
+    return stored.value?.map((_, i) => getName(recordAt(i))) ?? []
+  })
+  /** The setups there are to edit: linked copies count once, under their main slot. */
+  const setupList = computed(() =>
+    slotNames.value.flatMap((name, slot) => {
+      const linked = layout.value.get(slot)
+      if (!linked) return [{ slot, name }]
+      return mainSlotOf(linked.setup) === slot
+        ? [{ slot, name: songs.value.setups[linked.setup].name }]
+        : []
+    })
+  )
 
-  /** The stored record a document is compared against. */
+  function mainSlotOf(setup: string): number | null {
+    return mainSlot(songs.value, layout.value, setup)
+  }
+  /** Leads any copy of a linked setup to the one slot the editor shows. */
+  function canonical(slot: number): number {
+    const p = layout.value.get(slot)
+    return p ? (mainSlotOf(p.setup) ?? slot) : slot
+  }
+  function placementOf(doc: Doc | null): Placement | null {
+    return doc && doc.slot !== null ? (layout.value.get(doc.slot) ?? null) : null
+  }
+  /** The linked setup being edited, with all its slots. */
+  const linked = computed(() => {
+    const p = placementOf(current.value)
+    return p ? { ...songs.value.setups[p.setup], slots: slotsOf(layout.value, p.setup) } : null
+  })
+
+  /** The record a document is compared against when showing what was edited. */
   function referenceOf(doc: Doc | null): Uint8Array | null {
     if (!doc || !stored.value) return null
+    // The slot of a linked copy may still hold something unrelated, so compare with the setup.
+    const link = placementOf(doc)
+    const base = link && songMeta.value.bases[link.setup]
+    if (base)
+      return forSlot(
+        Uint8Array.from(base),
+        getName(doc.record),
+        pedalTarget(link.song ? doc.record : stored.value[doc.slot!])
+      )
     if (doc.slot !== null) return stored.value[doc.slot]
     const match = findSlotByName(getName(doc.record))
     return match === null ? null : stored.value[match]
@@ -135,9 +199,8 @@ export const useSession = defineStore('session', () => {
   })
 
   function isDirty(doc: Doc): boolean {
-    const ref = referenceOf(doc)
     if (doc.slot === null) return true
-    return !!ref && diffOffsets(ref, doc.record).length > 0
+    return !!stored.value && diffOffsets(stored.value[doc.slot], doc.record).length > 0
   }
 
   /** Slot documents that differ from the stored setup: what "Write to MP8" would change. */
@@ -215,13 +278,16 @@ export const useSession = defineStore('session', () => {
   }
 
   function openSlot(index: number): void {
-    if (!ensureSlotDoc(index)) return
-    currentKey.value = slotKey(index)
+    const slot = canonical(index)
+    if (!ensureSlotDoc(slot)) return
+    currentKey.value = slotKey(slot)
     touch()
   }
 
   function openDoc(key: string): void {
-    if (docs.value.has(key)) {
+    const doc = docs.value.get(key)
+    if (doc && doc.slot !== null) openSlot(doc.slot)
+    else if (doc) {
       currentKey.value = key
       touch()
     }
@@ -249,42 +315,71 @@ export const useSession = defineStore('session', () => {
     if (!doc) return false
     const next = doc.record.slice()
     mutate(next)
+    const patches = replaceRecord(doc, next)
+    if (!patches.length) return false
+    pushCommand(label, patches, coalesce)
+    afterChange(key)
+    return true
+  }
+
+  /**
+   * Puts `next` into a document, and into every other copy when the slot belongs to a linked
+   * setup. Copies keep their own names and pedal targets, which the songs control.
+   */
+  function replaceRecord(doc: Doc, next: Uint8Array): Patch[] {
+    const link = placementOf(doc)
+    if (!link) return patchDoc(doc, next)
+    return slotsOf(layout.value, link.setup).flatMap((slot) => {
+      const copy = ensureSlotDoc(slot)!
+      const free = slot === doc.slot && !link.song
+      return patchDoc(
+        copy,
+        forSlot(next, getName(copy.record), pedalTarget(free ? next : copy.record))
+      )
+    })
+  }
+
+  function patchDoc(doc: Doc, next: Uint8Array): Patch[] {
     const offsets = diffOffsets(doc.record, next)
-    if (!offsets.length) return false
+    if (!offsets.length) return []
     const patch: Patch = {
-      key,
+      key: doc.key,
       offsets,
       before: offsets.map((o) => doc.record[o]),
       after: offsets.map((o) => next[o])
     }
     doc.record = next
-    bumpDoc(key)
-    pushCommand(label, [patch], coalesce)
-    afterChange(key)
-    return true
+    bumpDoc(doc.key)
+    return [patch]
   }
 
-  function pushCommand(label: string, patches: Patch[], coalesce?: string): void {
+  function pushCommand(
+    label: string,
+    patches: Patch[],
+    coalesce?: string,
+    songChange?: Command['songs']
+  ): void {
     const top = undoStack.value[undoStack.value.length - 1]
     const now = Date.now()
     if (
       coalesce &&
       top?.coalesce === coalesce &&
       now - top.time < COALESCE_MS &&
-      patches.length === 1 &&
-      top.patches.length === 1 &&
-      top.patches[0].key === patches[0].key
+      patches.length === top.patches.length &&
+      patches.every((p, i) => p.key === top.patches[i].key)
     ) {
       // Merge: keep the oldest "before" for each offset, take the newest "after".
-      const merged = top.patches[0]
-      patches[0].offsets.forEach((o, i) => {
-        const j = merged.offsets.indexOf(o)
-        if (j >= 0) merged.after[j] = patches[0].after[i]
-        else {
-          merged.offsets.push(o)
-          merged.before.push(patches[0].before[i])
-          merged.after.push(patches[0].after[i])
-        }
+      patches.forEach((patch, n) => {
+        const merged = top.patches[n]
+        patch.offsets.forEach((o, i) => {
+          const j = merged.offsets.indexOf(o)
+          if (j >= 0) merged.after[j] = patch.after[i]
+          else {
+            merged.offsets.push(o)
+            merged.before.push(patch.before[i])
+            merged.after.push(patch.after[i])
+          }
+        })
       })
       top.time = now
       top.label = label
@@ -292,7 +387,14 @@ export const useSession = defineStore('session', () => {
     } else {
       undoStack.value = [
         ...undoStack.value.slice(-499),
-        { id: nextCommandId++, label, patches, time: now, coalesce }
+        {
+          id: nextCommandId++,
+          label,
+          patches,
+          time: now,
+          coalesce,
+          songs: songChange && markRaw(songChange)
+        }
       ]
     }
     redoStack.value = []
@@ -300,7 +402,7 @@ export const useSession = defineStore('session', () => {
 
   function applyPatches(patches: Patch[], dir: 'before' | 'after'): string | null {
     let lastKey: string | null = null
-    for (const p of patches) {
+    for (const p of dir === 'before' ? [...patches].reverse() : patches) {
       const doc = docs.value.get(p.key) ?? restoreDocForKey(p.key)
       if (!doc) continue
       const rec = doc.record.slice()
@@ -323,11 +425,7 @@ export const useSession = defineStore('session', () => {
     if (!cmd) return
     undoStack.value = undoStack.value.slice(0, -1)
     redoStack.value = [...redoStack.value, cmd]
-    const key = applyPatches(cmd.patches, 'before')
-    if (key) {
-      currentKey.value = key
-      afterChange(key)
-    }
+    stepTo(cmd, 'before')
   }
 
   function redo(): void {
@@ -335,11 +433,20 @@ export const useSession = defineStore('session', () => {
     if (!cmd) return
     redoStack.value = redoStack.value.slice(0, -1)
     undoStack.value = [...undoStack.value, cmd]
-    const key = applyPatches(cmd.patches, 'after')
-    if (key) {
-      currentKey.value = key
-      afterChange(key)
+    stepTo(cmd, 'after')
+  }
+
+  function stepTo(cmd: Command, dir: 'before' | 'after'): void {
+    const key = applyPatches(cmd.patches, dir)
+    if (cmd.songs) {
+      setSongs(cmd.songs[dir])
+      return
     }
+    if (!key) return
+    const slot = docs.value.get(key)?.slot ?? null
+    if (slot !== null) ensureSlotDoc(canonical(slot))
+    currentKey.value = slot === null ? key : slotKey(canonical(slot))
+    afterChange(currentKey.value)
   }
 
   function afterChange(key: string): void {
@@ -396,7 +503,27 @@ export const useSession = defineStore('session', () => {
   function setName(name: string): void {
     const key = currentKey.value
     if (!key) return
+    const link = linked.value
+    if (link) {
+      const plain = getName(forSlot(current.value!.record, name.trim(), null))
+      if (!plain || plain === link.name) return
+      const { setups } = songs.value
+      commitSongs(`Name → "${plain}"`, {
+        ...songs.value,
+        setups: { ...setups, [link.id]: { ...setups[link.id], name: plain } }
+      })
+      return
+    }
     edit(key, `Name → "${name.trim()}"`, (rec) => writeName(rec, name), `${key}:name`)
+  }
+
+  /** Where the pedal goes from a slot. Songs decide that for their own slots. */
+  function setPedal(slot: number, target: number | null): void {
+    if (layout.value.get(slot)?.song) return
+    const doc = ensureSlotDoc(slot)
+    if (!doc) return
+    const to = target === null ? 'the next slot' : slotLabel(target)
+    edit(doc.key, `${slotLabel(slot)}: pedal goes to ${to}`, (rec) => setPedalTarget(rec, target))
   }
 
   /** Edits any slot (null: the open setup) as one undo step, without opening it. */
@@ -405,7 +532,7 @@ export const useSession = defineStore('session', () => {
     label: string,
     mutate: (rec: Uint8Array) => void
   ): boolean {
-    const doc = slot === null ? current.value : ensureSlotDoc(slot)
+    const doc = slot === null ? current.value : ensureSlotDoc(canonical(slot))
     if (!doc) throw new Error('No setup to edit')
     const changed = edit(doc.key, label, mutate)
     pruneClean()
@@ -429,18 +556,220 @@ export const useSession = defineStore('session', () => {
     edit(key, 'Revert all changes', (rec) => rec.set(ref))
   }
 
+  // ---------------------------------------------------------------- songs
+
+  /** Switches to another song state whose slot contents are already in place. */
+  function setSongs(next: SongState): void {
+    const doc = current.value
+    const setup = placementOf(doc)?.setup
+    songs.value = next
+    if (doc && doc.slot !== null) {
+      // Keep showing the same setup, even if its main slot moved.
+      const slot = (setup && mainSlotOf(setup)) ?? canonical(doc.slot)
+      ensureSlotDoc(slot as number)
+      currentKey.value = slotKey(slot as number)
+    }
+    touch()
+  }
+
+  /**
+   * Applies a new song state as one undo step: fills the slots the songs now use and restores the
+   * ones they gave up. `contents` holds the data of new variants.
+   */
+  function commitSongs(
+    label: string,
+    next: SongState,
+    contents: Record<string, Uint8Array> = {}
+  ): void {
+    if (!stored.value || !songsReady.value) return
+    const before = songs.value
+    const plan = planChange(before, next, recordAt, contents)
+    const patches = [...plan.records].flatMap(([slot, record]) =>
+      patchDoc(ensureSlotDoc(slot)!, record)
+    )
+    const bases = { ...songMeta.value.bases }
+    for (const [slot, p] of layoutOf(plan.state)) {
+      const home = plan.state.setups[p.setup].home
+      bases[p.setup] ??= Array.from(home === null ? plan.records.get(slot)! : stored.value[home])
+    }
+    songMeta.value = { ...songMeta.value, bases }
+    pushCommand(label, patches, undefined, { before, after: plan.state })
+    setSongs(plan.state)
+  }
+
+  /** Loaded from songs.json, waiting for the stored setups to arrive. */
+  let savedRecords: Record<string, number[]> | null = null
+  let savedJson = ''
+
+  async function loadSongs(): Promise<void> {
+    try {
+      const raw = await window.mp8.songs.load()
+      if (raw) {
+        const file = checkSongsFile(JSON.parse(raw))
+        songs.value = file.state
+        songMeta.value = file.meta
+        savedRecords = file.records
+        savedJson = raw
+      }
+      songsReady.value = true
+    } catch (e) {
+      // Leave the file alone: not being ready also blocks saving over it.
+      songsError.value = (e as Error).message
+    }
+  }
+
+  function linkedRecords(): Record<string, number[]> {
+    const out: Record<string, number[]> = {}
+    for (const id of Object.keys(songs.value.setups))
+      out[id] = Array.from(recordAt(mainSlotOf(id)!))
+    return out
+  }
+
+  const persistSongs = useDebounceFn(async () => {
+    if (!songsReady.value || !stored.value || savedRecords) return
+    const used = <T>(all: Record<string, T>, ids: string[]): Record<string, T> =>
+      Object.fromEntries(ids.filter((id) => id in all).map((id) => [id, all[id]]))
+    const file: SongsFile = {
+      version: 1,
+      state: songs.value,
+      meta: {
+        bases: used(songMeta.value.bases, Object.keys(songs.value.setups)),
+        written: used(
+          songMeta.value.written,
+          songs.value.songs.map((s) => s.id)
+        )
+      },
+      records: linkedRecords()
+    }
+    const json = JSON.stringify(file)
+    if (json === savedJson || (!savedJson && !file.state.songs.length)) return
+    try {
+      await window.mp8.songs.save(json)
+      savedJson = json
+      songsError.value = null
+    } catch (e) {
+      songsError.value = `Songs could not be saved: ${(e as Error).message}`
+    }
+  }, 300)
+  watch(rev, persistSongs)
+
+  /**
+   * After the stored setups were replaced: the PC's version of linked setups stays the truth, so
+   * slots that hold anything else become pending again.
+   */
+  function reapplySongs(
+    records: Record<string, number[]>,
+    previous: Uint8Array[] | null,
+    fromMp8: boolean
+  ): void {
+    const edits = new Map<string, Mp8Edit>()
+    for (const [slot, p] of layout.value) {
+      const now = stored.value![slot]
+      const doc = ensureSlotDoc(slot)!
+      const want = forSlot(
+        Uint8Array.from(records[p.setup]),
+        p.name,
+        p.song ? (p.pedal ?? null) : pedalTarget(doc.record)
+      )
+      doc.base = now.slice()
+      if (diffOffsets(doc.record, want).length) {
+        doc.record = want
+        bumpDoc(doc.key)
+      }
+      const same = (a: Uint8Array, b: Uint8Array): boolean =>
+        !diffOffsets(forSlot(a, '', null), forSlot(b, '', null)).length
+      const base = songMeta.value.bases[p.setup]
+      // Only a slot that did hold this setup before can have been edited on the MP8.
+      if (
+        fromMp8 &&
+        previous &&
+        base &&
+        same(previous[slot], Uint8Array.from(base)) &&
+        !same(now, previous[slot]) &&
+        !same(now, want)
+      )
+        edits.set(p.setup, { setup: p.setup, slot, record: now.slice() })
+    }
+    mp8Edits.value = [...edits.values()]
+  }
+
+  function resolveMp8Edit(e: Mp8Edit, use: boolean): void {
+    mp8Edits.value = mp8Edits.value.filter((x) => x !== e)
+    const slot = use ? mainSlotOf(e.setup) : null
+    if (slot === null || !songs.value.setups[e.setup]) return
+    openSlot(slot)
+    edit(slotKey(slot), `Take over "${songs.value.setups[e.setup].name}" from the MP8`, (rec) =>
+      rec.set(e.record)
+    )
+  }
+
   // ---------------------------------------------------------------- loading
 
   async function loadBase(entry: LibraryEntry, record?: Uint8Array[]): Promise<void> {
     const records = record ?? parseDump(await window.mp8.library.read(entry.file)).records
-    stored.value = records
+    const previous = stored.value
+    const linkedData = savedRecords ?? (previous ? linkedRecords() : {})
+    savedRecords = null
+    replaceStored(records, linkedData, entry.source === 'mp8')
     baseEntry.value = entry
     deviceChannel.value = entry.channel
     baseLabel.value =
       entry.source === 'app' ? 'image written by this app' : 'Dump All received from the MP8'
-    baseUnverified.value = entry.source === 'app'
+  }
+
+  /** Takes over what the MP8 holds. Drafts stay; setups without edits follow the MP8. */
+  function replaceStored(
+    records: Uint8Array[],
+    linkedData: Record<string, number[]>,
+    fromMp8: boolean,
+    keep: ReadonlySet<number> = new Set()
+  ): void {
+    const previous = stored.value
+    if (previous)
+      for (const doc of docs.value.values())
+        if (doc.slot !== null && !keep.has(doc.slot) && !isDirty(doc)) {
+          doc.record = records[doc.slot].slice()
+          doc.base = records[doc.slot].slice()
+          bumpDoc(doc.key)
+        }
+    stored.value = records
+    reapplySongs(linkedData, previous, fromMp8)
     pruneClean()
     touch()
+  }
+
+  const reading = ref(false)
+
+  /**
+   * Reads single slots from the MP8 (needs the editor's own firmware) and updates what the editor
+   * believes is stored there. Returns the slots that were different. With `keepMine`, those become
+   * edits waiting to be written again: for checking slots right after writing them.
+   */
+  async function readSlots(slots: number[], keepMine = false): Promise<number[]> {
+    if (!stored.value || !songsReady.value) throw new Error('No Dump All is loaded yet')
+    if (writing.value) throw new Error('Setups are being written to the MP8 right now')
+    if (reading.value) throw new Error('Setups are being read from the MP8 right now')
+    reading.value = true
+    try {
+      const wanted = [...new Set(slots)]
+      const records = await window.mp8.midi.readSetups(wanted)
+      const image = [...stored.value]
+      wanted.forEach((slot, i) => (image[slot] = records[i]))
+      const changed = wanted.filter((s) => diffOffsets(image[s], stored.value![s]).length > 0)
+      if (!changed.length) return []
+      if (keepMine) for (const s of changed) ensureSlotDoc(s)!.base = image[s].slice()
+      replaceStored(image, linkedRecords(), !keepMine, new Set(keepMine ? changed : []))
+      baseLabel.value = 'stored setups, updated from the MP8'
+      // The next start loads the newest full image, so it must hold this.
+      const entry = await window.mp8.library.save(
+        `READ_DumpAll_${changed.map(slotLabel).join('+')}`.slice(0, 60),
+        buildAllDump(image, deviceChannel.value)
+      )
+      baseEntry.value = entry
+      return changed
+    } finally {
+      reading.value = false
+    }
   }
 
   /** A Dump Current: open it in the slot with the same name (undoable), or as a capture. */
@@ -450,7 +779,7 @@ export const useSession = defineStore('session', () => {
     const slot = findSlotByName(name)
     let key: string
     if (slot !== null) {
-      const doc = ensureSlotDoc(slot)!
+      const doc = ensureSlotDoc(canonical(slot))!
       key = doc.key
       edit(key, `Received "${name}" from the MP8`, (rec) => rec.set(record))
     } else {
@@ -483,18 +812,13 @@ export const useSession = defineStore('session', () => {
     if (dump.kind === 'sounds') return
     deviceChannel.value = dump.channel
     if (dump.kind === 'current') return receiveCurrent(entry, dump.records[0])
-    if (verifyExpected.value) {
-      const differing = diffOffsets(verifyExpected.value, bytes.subarray(6, -1))
-      lastVerify.value = { ok: differing.length === 0, differing, time: Date.now() }
-      verifyExpected.value = null
-    }
     await loadBase(entry, dump.records)
   }
 
   /** Assigns a capture (or any document) to a slot: its record becomes that slot's draft. */
   function assignToSlot(key: string, slot: number): void {
     const src = docs.value.get(key)
-    const target = ensureSlotDoc(slot)
+    const target = ensureSlotDoc(canonical(slot))
     if (!src || !target) return
     const record = src.record.slice()
     edit(target.key, `Put "${getName(record)}" into ${slotLabel(slot)}`, (rec) => rec.set(record))
@@ -554,8 +878,10 @@ export const useSession = defineStore('session', () => {
     return image
   }
 
-  async function writeSlots(slots: number[]): Promise<void> {
-    if (!slots.length || writing.value) return
+  /** Returns true if only these slots were sent (and read back), false if all 256 were. */
+  async function writeSlots(slots: number[]): Promise<boolean> {
+    if (!slots.length || writing.value) return false
+    if (reading.value) throw new Error('Setups are being read from the MP8 right now')
     const image = buildImage(slots)
     const bytes = buildAllDump(image, deviceChannel.value)
     const label = slots
@@ -564,25 +890,37 @@ export const useSession = defineStore('session', () => {
       .slice(0, 60)
     writing.value = true
     try {
-      const result = await window.mp8.midi.writeAll(bytes, label)
-      // The MP8 now holds this image; it becomes the base until a verifying Dump All arrives.
+      const result = await window.mp8.midi.writeAll(bytes, label, slots)
+      // The MP8 now holds this image. The PC's copy is the truth, so there is nothing to confirm.
       const entries = await window.mp8.library.list()
       const entry = entries.find((e) => e.file === result.file) ?? null
       stored.value = image
       if (entry) baseEntry.value = entry
       baseLabel.value = 'image written by this app'
-      baseUnverified.value = true
-      verifyExpected.value = bytes.subarray(6, -1).slice()
-      lastVerify.value = null
       for (const s of slots) {
         const doc = docs.value.get(slotKey(s))
         if (doc) doc.base = image[s].slice()
       }
+      markSongsWritten(image)
       pruneClean()
       touch()
+      return result.single
     } finally {
       writing.value = false
     }
+  }
+
+  /** Notes which linked setups and songs the written image contains completely. */
+  function markSongsWritten(image: Uint8Array[]): void {
+    const bases = { ...songMeta.value.bases }
+    const written = { ...songMeta.value.written }
+    const done = (slot: number): boolean => !diffOffsets(image[slot], recordAt(slot)).length
+    for (const id of Object.keys(songs.value.setups))
+      if (slotsOf(layout.value, id).every(done)) bases[id] = Array.from(image[mainSlotOf(id)!])
+    for (const song of songs.value.songs)
+      if ([...layout.value].every(([slot, p]) => p.song !== song.id || done(slot)))
+        written[song.id] = song.start !== null
+    songMeta.value = { bases, written }
   }
 
   function previewMerge(
@@ -605,16 +943,7 @@ export const useSession = defineStore('session', () => {
       const result = previewMerge(t.slot, t.choices)
       const doc = ensureSlotDoc(t.slot)
       if (!result || !doc) continue
-      const offsets = diffOffsets(doc.record, result.record)
-      if (!offsets.length) continue
-      patches.push({
-        key: doc.key,
-        offsets,
-        before: offsets.map((o) => doc.record[o]),
-        after: offsets.map((o) => result.record[o])
-      })
-      doc.record = result.record
-      bumpDoc(doc.key)
+      patches.push(...replaceRecord(doc, result.record))
     }
     if (!patches.length) return
     pushCommand(
@@ -699,7 +1028,12 @@ export const useSession = defineStore('session', () => {
       unit.forEach((x) => seen.add(x))
       const hit = fieldAt(o)
       if (hit) {
-        const show = (r: Uint8Array): string => unit.map((x) => r[x]).join(':')
+        const target = (r: Uint8Array): string => {
+          const slot = pedalTarget(r)
+          return slot === null ? 'Next slot' : slotLabel(slot)
+        }
+        const show = (r: Uint8Array): string =>
+          unit[0] === PEDAL_OFFSETS[0] ? target(r) : unit.map((x) => r[x]).join(':')
         const head = fieldAt(unit[0])!
         out.push({
           offsets: unit,
@@ -728,9 +1062,17 @@ export const useSession = defineStore('session', () => {
     // state
     baseEntry,
     baseLabel,
-    baseUnverified,
     stored,
     storedNames,
+    slotNames,
+    setupList,
+    songs,
+    songMeta,
+    songsReady,
+    songsError,
+    layout,
+    linked,
+    mp8Edits,
     docs,
     currentKey,
     current,
@@ -747,8 +1089,7 @@ export const useSession = defineStore('session', () => {
     lastSent,
     bufferState,
     writing,
-    verifyExpected,
-    lastVerify,
+    reading,
     pending,
     pendingSlots,
     conflicted,
@@ -756,6 +1097,10 @@ export const useSession = defineStore('session', () => {
     changes,
     // actions
     recordAt,
+    canonical,
+    commitSongs,
+    loadSongs,
+    resolveMp8Edit,
     findSlotByName,
     referenceOf,
     isDirty,
@@ -773,6 +1118,8 @@ export const useSession = defineStore('session', () => {
     setByte,
     setName,
     editSlot,
+    setPedal,
+    readSlots,
     revertOffsets,
     revertAll,
     sendNow,

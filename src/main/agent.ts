@@ -9,8 +9,11 @@ import {
   type AgentReply,
   type CommandInput
 } from '../shared/agent'
-import { parseHex } from '../shared/mp8/edit'
+import type { Mp8Panel } from '../shared/api'
+import { parseHex, parseSlot } from '../shared/mp8/edit'
 import { checkRawMessage } from '../shared/mp8/raw'
+import { slotLabel } from '../shared/mp8/sysex'
+import type { FirmwareService } from './firmware/service'
 import type { Library } from './library'
 import type { MidiLog } from './midiLog'
 import type { MidiService } from './midi'
@@ -19,6 +22,7 @@ const MAX_BODY = 1_000_000
 
 interface Deps {
   midi: MidiService
+  firmware: FirmwareService
   log: MidiLog
   library: Library
   dataDir: string
@@ -77,6 +81,7 @@ export function startAgentServer(deps: Deps): void {
         pid: process.pid,
         dataDir: deps.dataDir,
         midi: { ...midi.getStatus(), busy: midi.isBusy() },
+        firmware: deps.firmware.getStatus(),
         editor: await askWindow('editor_state', {}).catch((e: Error) => ({
           ready: false,
           error: e.message
@@ -104,6 +109,40 @@ export function startAgentServer(deps: Deps): void {
           time: new Date(mtime).toISOString()
         }))
       }
+    },
+    async firmware_flash(input: CommandInput<'firmware_flash'>) {
+      const { firmware, file, keepSettings, unchecked, displayShowsWaitCommand } = input
+      if (!firmware === !file) throw new Error('Use either `firmware` or `file`')
+      if (unchecked && !displayShowsWaitCommand)
+        throw new Error('`unchecked` needs `displayShowsWaitCommand`: ask the user')
+      const id = firmware ?? (await deps.firmware.addFile(file!))
+      await deps.firmware.flash(id, { keepSettings, unchecked })
+      return { started: deps.firmware.getStatus().job }
+    },
+    async mp8_system({ action, settingsFile }: CommandInput<'mp8_system'>) {
+      if (action === 'info') await deps.firmware.identify()
+      else if (action === 'restore_settings') {
+        if (!settingsFile) throw new Error('Name the `settingsFile`; info lists them')
+        await deps.firmware.restoreSettings(settingsFile)
+      } else await deps.firmware.restart(action === 'update_mode')
+      const { mp8, settings } = deps.firmware.getStatus()
+      return {
+        mp8,
+        settings: settings.map((s) => ({ file: s.file, time: new Date(s.time).toISOString() }))
+      }
+    },
+    async mp8_remote({ action, slot, times }: CommandInput<'mp8_remote'>) {
+      const show = ({ slot, ...rest }: Mp8Panel): object => ({ slot: slotLabel(slot), ...rest })
+      if (action === 'look') return show(await deps.firmware.remote({ do: 'look' }))
+      if (action === 'choose') {
+        if (slot === undefined) throw new Error('Name the `slot`, e.g. "6-8-C"')
+        return show(await deps.firmware.remote({ do: 'choose', slot: parseSlot(slot) }))
+      }
+      const press = action === 'pedal' ? 'tap' : 'hold'
+      const steps: object[] = []
+      for (let i = 0; i < times; i++)
+        steps.push(show(await deps.firmware.remote({ do: 'pedal', press })))
+      return { steps }
     },
     midi_select: ({ input, output }: CommandInput<'midi_select'>) =>
       deps.selectPorts(input, output),

@@ -10,7 +10,7 @@ const server = new McpServer(
   { name: 'mp8-editor', version: '0.1.0' },
   {
     instructions:
-      "Controls the user's MP8 Editor app and, through it, a Kawai MP8 stage piano. The app owns the MIDI port, so leave it running and never open the port yourself. Start with status. Edits stay in the app (undoable) until mp8_write stores them on the piano; ask before that. The MP8 only sends dumps when the user starts them on its panel (SYSTEM > Dump); received dumps are saved automatically, so they can also be read later."
+      "Controls the user's MP8 Editor app and, through it, a Kawai MP8 stage piano. The app owns the MIDI port, so leave it running and never open the port yourself. Start with status. Edits stay in the app (undoable) until mp8_write stores them on the piano; ask before that. With the editor's own firmware, mp8_read reads single setups from the MP8. With Kawai's, it only sends dumps when the user starts them on its panel (SYSTEM > Dump). Received dumps are saved automatically, so they can also be read later."
   }
 )
 
