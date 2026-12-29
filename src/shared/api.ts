@@ -1,4 +1,5 @@
 /** Contract between the Electron main process and the renderer (exposed as window.mp8). */
+import type { AgentReply } from './agent'
 import type { DumpKind } from './mp8/sysex'
 
 export interface MidiStatus {
@@ -70,5 +71,9 @@ export interface Mp8Api {
     read(file: string): Promise<Uint8Array>
     save(baseName: string, bytes: Uint8Array): Promise<LibraryEntry>
     reveal(file: string): Promise<void>
+  }
+  agent: {
+    /** Registers the handler for commands that agents send to the running editor. */
+    onRequest(handler: (command: string, input: unknown) => Promise<AgentReply>): () => void
   }
 }

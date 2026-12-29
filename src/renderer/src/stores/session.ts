@@ -20,12 +20,11 @@ import {
   field as fieldOf,
   fieldAt,
   formatValue,
-  rangePartner,
-  writeField,
   zoneStateBytes,
   type FieldDef,
   type SectionDef
 } from '@shared/mp8/layout'
+import { writeLinkedField } from '@shared/mp8/edit'
 import { mergeSetup, type ConflictChoice } from '@shared/mp8/merge'
 import type { LibraryEntry } from '@shared/api'
 
@@ -111,6 +110,11 @@ export const useSession = defineStore('session', () => {
   function findSlotByName(name: string): number | null {
     const i = storedNames.value.findIndex((n) => n === name)
     return i >= 0 ? i : null
+  }
+
+  /** What a slot will hold after the next write: its draft, or the stored setup. */
+  function recordAt(slot: number): Uint8Array {
+    return docs.value.get(slotKey(slot))?.record ?? stored.value![slot]
   }
 
   /** The stored record a document is compared against. */
@@ -355,17 +359,7 @@ export const useSession = defineStore('session', () => {
     edit(
       key,
       `${fieldLabel(section, f)} → ${formatValue(f, value)}`,
-      (rec) => {
-        writeField(rec, section, f, value)
-        // Keep key ranges valid: pushing one end past the other drags the other along.
-        const offset = section.base + f.rel
-        const pair = rangePartner(offset)
-        if (pair) {
-          const v = rec[offset]
-          if (pair.isLo && rec[pair.partner] < v) rec[pair.partner] = v
-          if (!pair.isLo && rec[pair.partner] > v) rec[pair.partner] = v
-        }
-      },
+      (rec) => writeLinkedField(rec, section, f, value),
       `${key}:${section.id}:${f.key}`
     )
   }
@@ -403,6 +397,19 @@ export const useSession = defineStore('session', () => {
     const key = currentKey.value
     if (!key) return
     edit(key, `Name → "${name.trim()}"`, (rec) => writeName(rec, name), `${key}:name`)
+  }
+
+  /** Edits any slot (null: the open setup) as one undo step, without opening it. */
+  function editSlot(
+    slot: number | null,
+    label: string,
+    mutate: (rec: Uint8Array) => void
+  ): boolean {
+    const doc = slot === null ? current.value : ensureSlotDoc(slot)
+    if (!doc) throw new Error('No setup to edit')
+    const changed = edit(doc.key, label, mutate)
+    pruneClean()
+    return changed
   }
 
   /** Puts the given offsets (expanded to whole units) back to the stored values. */
@@ -524,6 +531,13 @@ export const useSession = defineStore('session', () => {
       sendError.value = (e as Error).message.replace(/^Error invoking remote method '[^']+': /, '')
     }
   }
+  /** Sends a record that is no document of the editor, e.g. a test dump made by an agent. */
+  async function sendRecord(record: Uint8Array): Promise<void> {
+    if (writing.value) throw new Error('Setups are being written to the MP8 right now')
+    await window.mp8.midi.sendCurrent(buildCurrentDump(record, deviceChannel.value))
+    buffer.value = null
+  }
+
   // Throttle (leading + trailing) so changes are audible while dragging.
   const sendThrottled = useThrottleFn(sendNow, 150, true, true)
 
@@ -741,6 +755,7 @@ export const useSession = defineStore('session', () => {
     changedOffsets,
     changes,
     // actions
+    recordAt,
     findSlotByName,
     referenceOf,
     isDirty,
@@ -757,9 +772,11 @@ export const useSession = defineStore('session', () => {
     setBytes,
     setByte,
     setName,
+    editSlot,
     revertOffsets,
     revertAll,
     sendNow,
+    sendRecord,
     buildImage,
     writeSlots,
     previewMerge,

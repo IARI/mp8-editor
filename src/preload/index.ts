@@ -24,6 +24,19 @@ const api: Mp8Api = {
     read: (file) => ipcRenderer.invoke('library:read', file),
     save: (baseName, bytes) => ipcRenderer.invoke('library:save', baseName, bytes),
     reveal: (file) => ipcRenderer.invoke('library:reveal', file)
+  },
+  agent: {
+    onRequest: (handler) => {
+      const listener = async (
+        _e: IpcRendererEvent,
+        id: number,
+        command: string,
+        input: unknown
+      ): Promise<void> => ipcRenderer.send('agent:reply', id, await handler(command, input))
+      ipcRenderer.on('agent:request', listener)
+      ipcRenderer.send('agent:ready')
+      return () => ipcRenderer.removeListener('agent:request', listener)
+    }
   }
 }
 

@@ -16,11 +16,13 @@ type Events = {
   sysex: [Uint8Array]
   activity: [number[]]
   progress: [SendProgress]
+  /** A message has left the port. */
+  sent: [Uint8Array, string]
 }
 
 interface Job {
   id: number
-  kind: DumpKind
+  kind: DumpKind | 'raw'
   label: string
   bytes: Uint8Array
   resolve: (ms: number) => void
@@ -118,21 +120,31 @@ export class MidiService extends EventEmitter<Events> {
     })
   }
 
+  /** Sends one short message; the caller has checked it (see checkRawMessage). */
+  sendRaw(bytes: Uint8Array): Promise<number> {
+    if (!this.writerOutput) return Promise.reject(new Error('MP8 output port is not open'))
+    return new Promise((resolve, reject) => {
+      this.queue.push({ id: this.nextId++, kind: 'raw', label: '', bytes, resolve, reject })
+      this.pump()
+    })
+  }
+
   private pump(): void {
     if (this.active || !this.writer) return
     const job = this.queue.shift()
     if (!job) return
     this.active = job
+    const { kind } = job
     const total = job.bytes.length
     const etaMs = wireSeconds(total) * 1000
     const startedAt = Date.now()
-    const report = total >= PROGRESS_MIN_BYTES
+    const reported = total >= PROGRESS_MIN_BYTES
     const progress = (phase: SendProgress['phase'], error?: string): void => {
-      if (!report) return
+      if (!reported || kind === 'raw') return
       const elapsed = Date.now() - startedAt
       this.emit('progress', {
         id: job.id,
-        kind: job.kind,
+        kind,
         label: job.label,
         total,
         sent: phase === 'done' ? total : Math.min(total - 1, Math.round((elapsed / etaMs) * total)),
@@ -143,7 +155,7 @@ export class MidiService extends EventEmitter<Events> {
       })
     }
     progress('sending')
-    const ticker = report ? setInterval(() => progress('sending'), 200) : null
+    const ticker = reported ? setInterval(() => progress('sending'), 200) : null
     const finish = (err: Error | null, ms = 0): void => {
       if (ticker) clearInterval(ticker)
       this.active = null
@@ -153,6 +165,7 @@ export class MidiService extends EventEmitter<Events> {
         job.reject(err)
       } else {
         progress('done')
+        this.emit('sent', job.bytes, job.label)
         job.resolve(ms)
       }
       this.pump()

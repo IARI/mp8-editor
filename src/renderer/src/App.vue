@@ -14,10 +14,12 @@ import { keys, useLibraryList } from './queries'
 import { useSession } from './stores/session'
 import { useTransfer } from './stores/transfer'
 import { useUi } from './stores/ui'
+import { useAgentCommands } from './agent'
 
 const session = useSession()
 const transfer = useTransfer()
 const ui = useUi()
+const runAgentCommand = useAgentCommands()
 const cache = useQueryCache()
 const { data: library } = useLibraryList()
 
@@ -45,6 +47,7 @@ watch(
 const offs: (() => void)[] = []
 onMounted(() => {
   offs.push(
+    window.mp8.agent.onRequest(runAgentCommand),
     window.mp8.midi.onDump(async ({ entry, bytes }) => {
       cache.invalidateQueries({ key: keys.library })
       transfer.received(entry.kind)

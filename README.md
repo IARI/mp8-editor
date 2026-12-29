@@ -61,7 +61,29 @@ pnpm typecheck
 pnpm build:win
 ```
 
-Only well-formed MP8 setup dumps are ever sent to the instrument; the main process enforces this.
+The main process checks everything that goes to the instrument: well-formed MP8 setup dumps, and
+for agents also short raw messages. Firmware updates and other bulk data are never sent.
+
+## Control by agents (MCP and CLI)
+
+An agent can use the running editor: read and edit setups, send test dumps, watch the MIDI
+traffic, take screenshots. The app keeps the MIDI port, so nothing has to be closed, and
+agent edits appear in the edit history, where they can be undone.
+
+```sh
+pnpm -s agent help                      # all commands; "help <command>" shows the input
+pnpm -s agent editor_start              # starts the editor if needed
+pnpm -s agent setup_edit slot=6-8-C fields.int1.volume=90
+pnpm -s agent midi_messages waitMs=60000 types='["dump"]'   # wait for a dump from the MP8
+```
+
+The MCP server offers the same commands as tools. Command: `node`, argument: the absolute path of
+[`tools/agent/mcp.mts`](tools/agent/mcp.mts) (Node 24, Windows).
+
+- The commands are defined in [`src/shared/agent.ts`](src/shared/agent.ts). The app listens on the
+  named pipe `\\.\pipe\mp8-editor`, which only accepts requests from the same Windows user.
+- `buffer_send` only changes the setup being played. `mp8_write` stores setups permanently.
+- For tests, `MP8_DATA_DIR=<dir>` and `MP8_AGENT_PIPE=<name>` run a second, separate instance.
 
 ## License
 

@@ -4,10 +4,20 @@ import { readFile, writeFile } from 'fs/promises'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import { MidiService } from './midi'
 import { Library } from './library'
+import { MidiLog } from './midiLog'
+import { startAgentServer } from './agent'
+import type { MidiStatus } from '../shared/api'
 import { getName, isMp8Dump, parseDump } from '../shared/mp8/sysex'
 
 const midi = new MidiService()
-const library = new Library(join(app.getPath('documents'), 'MP8 Editor', 'dumps'))
+const midiLog = new MidiLog()
+// Dev aid: MP8_DATA_DIR=<dir> runs against another data folder than Documents/MP8 Editor. Drafts
+// and settings move there too, so a test instance can't touch the real ones.
+if (is.dev && process.env['MP8_DATA_DIR'])
+  app.setPath('userData', join(process.env['MP8_DATA_DIR'], 'userData'))
+const dataDir =
+  (is.dev && process.env['MP8_DATA_DIR']) || join(app.getPath('documents'), 'MP8 Editor')
+const library = new Library(join(dataDir, 'dumps'))
 const settingsFile = join(app.getPath('userData'), 'midi-ports.json')
 
 let mainWindow: BrowserWindow | null = null
@@ -22,6 +32,11 @@ async function loadPortSettings(): Promise<{ input: string | null; output: strin
   } catch {
     return { input: null, output: null }
   }
+}
+
+async function selectPorts(input: string | null, output: string | null): Promise<MidiStatus> {
+  await writeFile(settingsFile, JSON.stringify({ input, output }))
+  return midi.select(input, output)
 }
 
 function createWindow(): void {
@@ -60,10 +75,9 @@ function createWindow(): void {
 
 function registerIpc(): void {
   ipcMain.handle('midi:status', () => midi.getStatus())
-  ipcMain.handle('midi:select', async (_e, input: string | null, output: string | null) => {
-    await writeFile(settingsFile, JSON.stringify({ input, output }))
-    return midi.select(input, output)
-  })
+  ipcMain.handle('midi:select', (_e, input: string | null, output: string | null) =>
+    selectPorts(input, output)
+  )
   ipcMain.handle('midi:sendCurrent', async (_e, bytes: Uint8Array) => {
     // Only well-formed MP8 setup dumps may be sent; this keeps the app from ever transmitting
     // arbitrary SysEx to the instrument.
@@ -93,10 +107,16 @@ function registerIpc(): void {
   )
 
   midi.on('status', (s) => broadcast('midi:status', s))
-  midi.on('activity', (m) => broadcast('midi:activity', m))
+  midi.on('activity', (m) => {
+    midiLog.add('in', m)
+    broadcast('midi:activity', m)
+  })
+  midi.on('sent', (bytes, label) =>
+    midiLog.add('out', bytes, isMp8Dump(bytes) ? { text: label } : undefined)
+  )
   midi.on('progress', (p) => broadcast('midi:progress', p))
   midi.on('sysex', async (bytes) => {
-    if (!isMp8Dump(bytes)) return
+    if (!isMp8Dump(bytes)) return midiLog.add('in', bytes)
     try {
       const dump = parseDump(bytes)
       const base =
@@ -106,10 +126,12 @@ function registerIpc(): void {
             ? 'DumpAllSound'
             : `DumpCurrent_${getName(dump.records[0]) || 'unnamed'}`
       const entry = await library.save(base, bytes)
+      midiLog.add('in', bytes, { text: `Received ${base}`, file: entry.file })
       broadcast('midi:dump', { entry, bytes })
     } catch (e) {
       // Keep even a broken capture for inspection.
       await library.save('INVALID', bytes).catch(() => undefined)
+      midiLog.add('in', bytes, { text: `Invalid MP8 dump: ${(e as Error).message}` })
       console.error('Received an invalid MP8 dump', e)
     }
   })
@@ -120,6 +142,14 @@ app.whenReady().then(async () => {
   app.on('browser-window-created', (_, window) => optimizer.watchWindowShortcuts(window))
   await library.init()
   registerIpc()
+  startAgentServer({
+    midi,
+    log: midiLog,
+    library,
+    dataDir,
+    window: () => mainWindow,
+    selectPorts
+  })
   const ports = await loadPortSettings()
   midi.start(ports.input, ports.output)
   createWindow()
