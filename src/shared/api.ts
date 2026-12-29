@@ -121,7 +121,10 @@ export interface Mp8Firmware {
   automatic: boolean
   /** It stores single setups, and the PC can choose setups and press the foot switch. */
   remote: boolean
-  /** It reports setup changes made on its panel or with the pedal (see midi.onPanel). */
+  /**
+   * It reports setup changes made on its panel or with the pedal (see midi.onPanel), and plays a
+   * setup that is not stored without leaving its slot.
+   */
   reports: boolean
 }
 
@@ -194,8 +197,12 @@ export interface Mp8Api {
   midi: {
     status(): Promise<MidiStatus>
     select(input: string | null, output: string | null): Promise<MidiStatus>
-    /** Sends a Dump Current to the edit buffer. Newer sends replace queued older ones. */
-    sendCurrent(bytes: Uint8Array): Promise<void>
+    /**
+     * Sends a Dump Current to the edit buffer. Newer sends replace queued older ones. With a slot
+     * and firmware with `reports`, the MP8 plays it in that slot, as if it was stored there;
+     * otherwise it goes to SOUND mode, where the pedal only leads back to the stored setup.
+     */
+    sendCurrent(bytes: Uint8Array, slot?: number | null): Promise<void>
     /**
      * Saves the image (a Dump All) to the library, then stores it. If only a few `slots` changed
      * and the MP8 can store single setups, only those are sent; otherwise all 256.

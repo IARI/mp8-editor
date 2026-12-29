@@ -90,12 +90,13 @@ function registerIpc(): void {
   ipcMain.handle('midi:select', (_e, input: string | null, output: string | null) =>
     selectPorts(input, output)
   )
-  ipcMain.handle('midi:sendCurrent', async (_e, bytes: Uint8Array) => {
+  ipcMain.handle('midi:sendCurrent', async (_e, bytes: Uint8Array, slot?: number | null) => {
     // Only well-formed MP8 setup dumps may be sent; this keeps the app from ever transmitting
     // arbitrary SysEx to the instrument.
     const dump = parseDump(bytes)
     if (dump.kind !== 'current') throw new Error('Only a Dump Current can be sent here')
-    await midi.send(bytes, `Edit buffer: ${getName(dump.records[0])}`)
+    const inSlot = slot == null ? null : firmware.playSetup(slot, dump.records[0])
+    await midi.send(inSlot ?? bytes, `Edit buffer: ${getName(dump.records[0])}`, 'current')
   })
   ipcMain.handle('midi:writeAll', async (_e, bytes: Uint8Array, label: string, slots: number[]) => {
     const dump = parseDump(bytes)
@@ -181,9 +182,7 @@ function registerIpc(): void {
     midiLog.add('in', m)
     broadcast('midi:activity', m)
   })
-  midi.on('sent', (bytes, label) =>
-    midiLog.add('out', bytes, isMp8Dump(bytes) ? { text: label } : undefined)
-  )
+  midi.on('sent', (bytes, label) => midiLog.add('out', bytes, label ? { text: label } : undefined))
   midi.on('progress', (p) => broadcast('midi:progress', p))
   midi.on('sysex', (bytes) => {
     if (isMp8Dump(bytes)) receiveDump(bytes).catch(() => undefined)

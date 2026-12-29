@@ -10,6 +10,7 @@ import {
   chooseRequest,
   isReport,
   pedalRequest,
+  playSetupRequest,
   readAnswer,
   readRequest,
   restartRequest,
@@ -75,6 +76,10 @@ test('setup and foot switch requests look as the firmware expects them', () => {
   assert.equal(m.length, 442) // store.s checks this
   assert.deepEqual(m.slice(5, 8), [0x05, 1, 60])
   assert.equal(m.slice(6, -1).reduce((a, b) => a + b) & 0x7f, 0)
+  assert.deepEqual(
+    playSetupRequest(188, new Uint8Array(432).fill(1)),
+    m.map((b, i) => (i === 5 ? 0x08 : b))
+  )
   assert.throws(() => storeSetupRequest(256, new Uint8Array(432)), /not a slot/)
   assert.throws(() => storeSetupRequest(0, new Uint8Array(432).fill(128)), /Not a setup/)
   const hex = (b: number[]): string => Buffer.from(b).toString('hex')

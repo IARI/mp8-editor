@@ -33,7 +33,7 @@ import {
   withSettings
 } from './codec'
 import { Mp8Control } from './control'
-import { isReport } from './requests'
+import { isReport, playSetupRequest } from './requests'
 import { SETTINGS, SETTINGS_SIZE } from '../../shared/mp8/memory'
 import type { FlasherArgs } from './flasher'
 import { PATCHES } from './patches'
@@ -277,6 +277,12 @@ export class FirmwareService extends EventEmitter<{
     if (![note, velocity].every((v) => Number.isInteger(v) && v >= 0 && v <= 127))
       throw new Error('Not a note')
     await this.midi.sendRaw(Uint8Array.of(0x90 | this.channel, note, velocity))
+  }
+
+  /** The message that plays a setup in its slot, or null if this MP8 can't do that. */
+  playSetup(slot: number, record: Uint8Array): Uint8Array | null {
+    if (this.mp8?.mode !== 'running' || !this.mp8.reports) return null
+    return Uint8Array.from(playSetupRequest(slot, record))
   }
 
   screen(): Promise<Mp8Screen> {

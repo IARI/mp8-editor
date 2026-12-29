@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import type { Mp8Panel, RemoteAction } from '@shared/api'
 import { slotLabel } from '@shared/mp8/sysex'
 import { useFirmware } from '../stores/firmware'
+import { useFollow } from '../stores/follow'
 import { useSession } from '../stores/session'
 import { errorText } from '../queries'
 
@@ -10,19 +11,21 @@ import { errorText } from '../queries'
 const props = defineProps<{ start: number }>()
 const firmware = useFirmware()
 const session = useSession()
+const follow = useFollow()
 
 const available = computed(() => !!firmware.status.mp8?.remote)
 const busy = ref(false)
 const now = ref<Mp8Panel | null>(null)
 const error = ref('')
-/** The MP8 plays what it has stored, not what is still waiting to be written. */
-const unwritten = computed(() => session.pending.length > 0)
+/** Without firmware for it, the MP8 only steps through what it has stored. */
+const unwritten = computed(() => session.pending.length > 0 && !firmware.status.mp8?.reports)
 
 async function run(action: RemoteAction): Promise<void> {
   busy.value = true
   error.value = ''
   try {
     now.value = await window.mp8.midi.remote(action)
+    follow.onRemote(now.value)
   } catch (e) {
     now.value = null
     error.value = errorText(e)
@@ -66,6 +69,8 @@ async function run(action: RemoteAction): Promise<void> {
         (SYSTEM → Foot SW is not on Setup+, so the pedal does something else)
       </span>
     </span>
-    <span v-if="unwritten" class="muted small">Unwritten changes are not on the MP8 yet.</span>
+    <span v-if="unwritten" class="muted small"
+      >The pedal leads to the stored setups, without your unwritten changes.</span
+    >
   </div>
 </template>

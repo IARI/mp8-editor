@@ -18,7 +18,7 @@ const api: Mp8Api = {
   midi: {
     status: () => ipcRenderer.invoke('midi:status'),
     select: (input, output) => ipcRenderer.invoke('midi:select', input, output),
-    sendCurrent: (bytes) => ipcRenderer.invoke('midi:sendCurrent', bytes),
+    sendCurrent: (bytes, slot) => ipcRenderer.invoke('midi:sendCurrent', bytes, slot),
     writeAll: (bytes, label, slots) => ipcRenderer.invoke('midi:writeAll', bytes, label, slots),
     remote: (action) => ipcRenderer.invoke('midi:remote', action),
     readSetups: (slots) => ipcRenderer.invoke('midi:readSetups', slots),

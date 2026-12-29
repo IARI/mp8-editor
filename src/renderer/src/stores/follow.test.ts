@@ -34,10 +34,13 @@ const EDITOR_6: Mp8Firmware = {
   remote: true,
   reports: true
 }
+/** Only plays unwritten changes in SOUND mode, and doesn't tell what happens on its panel. */
+const EDITOR_5: Mp8Firmware = { ...EDITOR_6, version: 'V2.15 Editor 5', reports: false }
 const settled = (): Promise<unknown> => vi.advanceTimersByTimeAsync(3000)
 
 /** An MP8 that goes where it is told, one thing at a time, and reports it. */
 let log: string[]
+let sentTo: (number | null)[]
 let panel: (p: Mp8Panel) => void
 let busy: boolean
 let reportDelay: number
@@ -70,6 +73,7 @@ async function start(mp8: Mp8Firmware | null = EDITOR_6) {
 beforeEach(() => {
   vi.useFakeTimers()
   log = []
+  sentTo = []
   busy = false
   reportDelay = 20
   const mem = new Map<string, string>()
@@ -95,8 +99,9 @@ beforeEach(() => {
         onPanel: (cb: typeof panel) => ((panel = cb), () => undefined),
         writeAll: async () => ({ file: 'w.syx', ms: 1 }),
         readSetups: () => new Promise(() => undefined),
-        sendCurrent: async (b: Uint8Array) => {
+        sendCurrent: async (b: Uint8Array, slot?: number | null) => {
           const r = parseDump(b).records[0]
+          sentTo.push(slot ?? null)
           log.push(`send ${getName(r)} ${r[VOL]} ${pedalTarget(r)}`)
         },
         playNote: async (n: number, v: number) => void log.push(`note ${n} ${v}`),
@@ -130,13 +135,68 @@ describe('the MP8 follows the editor', () => {
   })
 
   it('sends the edited version after the stored one was loaded', async () => {
-    const { session, follow } = await start()
+    const { session, follow } = await start(EDITOR_5)
     session.openSlot(5)
     session.setByte(VOL, 50)
     follow.openSlot(5)
     await settled()
     expect(log).toEqual(['choose 5', 'send Setup 5 50 null'])
     expect(session.bufferState!.inSync).toBe(true)
+  })
+
+  it('plays unwritten changes in their slot right away, if the MP8 can', async () => {
+    const { session, follow } = await start()
+    session.openSlot(5)
+    session.setByte(VOL, 50)
+    session.openSlot(9)
+    follow.openSlot(5)
+    await settled()
+    expect(log).toEqual(['send Setup 5 50 null'])
+    expect(sentTo).toEqual([5])
+    // Its report of having gone there is no reason to send again.
+    report(5)
+    await settled()
+    expect(log).toHaveLength(1)
+  })
+
+  it('live, the pedal also leads to the unwritten version', async () => {
+    const { session } = await start()
+    session.openSlot(6)
+    session.setByte(VOL, 60)
+    session.openSlot(5)
+    session.live = true
+    report(6)
+    await settled()
+    expect(session.currentKey).toBe('slot:6')
+    expect(log).toEqual(['send Setup 6 60 null'])
+    expect(sentTo).toEqual([6])
+    expect(session.bufferState).toMatchObject({ inSync: true })
+    // The answer of the MP8 changes nothing.
+    report(6)
+    await settled()
+    expect(session.currentKey).toBe('slot:6')
+  })
+
+  it('without live, it says that the MP8 plays the stored version', async () => {
+    const { session } = await start()
+    session.openSlot(6)
+    session.setByte(VOL, 60)
+    session.openSlot(5)
+    report(6)
+    await settled()
+    expect(log).toEqual([])
+    expect(session.bufferState).toMatchObject({ inSync: false, stored: true })
+  })
+
+  it('notices with older firmware, too, that a remote pedal loaded the stored version', async () => {
+    const { session, follow } = await start(EDITOR_5)
+    session.openSlot(5)
+    session.setByte(VOL, 50)
+    await session.sendNow()
+    expect(session.bufferState!.inSync).toBe(true)
+    follow.onRemote({ slot: 5, name: 'Setup 5', mode: 'setup', pedalSteps: true })
+    await settled()
+    expect(session.bufferState).toMatchObject({ inSync: false, stored: true })
   })
 
   it('ends at the last of many quick clicks, whatever is reported meanwhile', async () => {
@@ -206,7 +266,7 @@ describe('the MP8 follows the editor', () => {
   })
 
   it('goes to the part of the song that was opened, with its pedal target', async () => {
-    const { session, follow } = await start()
+    const { session, follow } = await start(EDITOR_5)
     const songs = useSongs()
     songs.create(5)
     songs.addSlot(songs.current!, 6)

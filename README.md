@@ -52,7 +52,10 @@ the setups over USB-MIDI, visualizes them and edits them live.
   notices after a second that it is held). _Try on the MP8_ does the same from the editor.
 - **Apply changes to other setups:** a three-way merge carries the edits made to one setup over to
   related ones (e.g. Afrika → Afrika Solo) while they keep their own differences.
-- **Live mode:** each edit is sent to the MP8's edit buffer right away (throttled while dragging).
+- **Live mode:** each edit is sent to the MP8's edit buffer right away (throttled while dragging), so
+  you hear it without storing it. From V2.15 Editor 6 on ([`play.s`](tools/firmware/asm/play.s)), the
+  MP8 stays in the setup's slot meanwhile, and the pedal leads to unwritten versions, too. Older
+  firmware goes to SOUND mode, and the pedal only leads to stored setups.
 - **MP8 firmware** (click the connection status, then _MP8 firmware…_): installs the editor's own
   firmware, Kawai's original 2.15 or a firmware file of your choice. From V2.15 Editor 4 on, updates run by
   themselves, including update mode, restart and check; before that, the editor guides through them.

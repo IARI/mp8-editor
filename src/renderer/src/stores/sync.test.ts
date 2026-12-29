@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
+import { reactive } from 'vue'
 import { RECORD_SIZE, parseDump, setName } from '@shared/mp8/sysex'
 import { pedalTarget } from '@shared/mp8/pedal'
 import type { LibraryEntry } from '@shared/api'
@@ -49,7 +50,11 @@ describe('reading single setups from the MP8', () => {
           }
         },
         midi: {
-          writeAll: async () => ({ file: 'w.syx', ms: 1 }),
+          // Like the way to the main process, which refuses reactive objects.
+          writeAll: async (bytes: Uint8Array, _label: string, slots: number[]) => {
+            structuredClone([bytes, slots])
+            return { file: 'w.syx', ms: 1, single: true }
+          },
           readSetups: async (slots: number[]) => {
             asked.push(slots)
             return slots.map((i) => piano[i].slice())
@@ -96,7 +101,7 @@ describe('reading single setups from the MP8', () => {
     s.setByte(VOL, 50)
     s.openSlot(6)
     s.setByte(VOL, 60)
-    await s.writeSlots([5, 6])
+    await s.writeSlots(reactive([5, 6]))
     piano[6][VOL] = 60 // slot 5 is missing on the MP8
     expect(await s.readSlots([5, 6], true)).toEqual([5])
     expect(s.pending.map((d) => d.slot)).toEqual([5])

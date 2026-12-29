@@ -100,6 +100,12 @@ export const useFollow = defineStore('follow', () => {
     if (mp8?.mode === 'updater' || !isOpen(slot)) return
     await notes.release()
     if (!mp8?.remote) return void (await session.sendNow())
+    // It can go there and play the unwritten changes at once.
+    if (mp8.reports && session.pendingSlots.has(slot)) {
+      echoes.push({ slot, until: Date.now() + ECHO_MS })
+      playing = slot
+      return void (await session.sendNow())
+    }
     // Going there again would only drop changes made on the panel.
     if (!mp8.reports || playing !== slot) {
       echoes.push({ slot, until: Date.now() + ECHO_MS })
@@ -141,6 +147,8 @@ export const useFollow = defineStore('follow', () => {
       const newest = n === echoes.length - 1
       echoes = echoes.slice(n + 1)
       if (!newest || wanted !== null) return
+      // It did what it was told; that is known already.
+      if (session.openedSlot === p.slot && isOpen(p.slot)) return
     }
     if (!editorFollows.value) return
     held.value = p.slot
@@ -154,12 +162,29 @@ export const useFollow = defineStore('follow', () => {
     if (!editorFollows.value || !session.stored) return
     // Nothing leads back to an edited capture, so the user has to leave it.
     if (session.current?.slot === null) return
-    if (session.openedSlot === slot && isOpen(slot)) return
+    if (session.openedSlot === slot && isOpen(slot)) return loaded(slot)
     // A value being typed belongs to the setup that is open now.
     const field = document.activeElement
     if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) field.blur()
     session.openSlot(slot)
+    loaded(slot)
+  }
+
+  /**
+   * The MP8 loaded the open setup by itself, so it plays what is stored. In live mode it gets the
+   * unwritten changes, if it can play them without leaving the slot.
+   */
+  function loaded(slot: number): void {
     session.noteLoaded(slot)
+    const able = firmware.status.mp8?.reports
+    if (able && session.live && session.pendingSlots.has(slot)) void session.sendNow()
+  }
+
+  /** After a remote action: firmware without reports doesn't tell by itself what it plays now. */
+  function onRemote(p: Mp8Panel): void {
+    if (firmware.status.mp8?.reports) return
+    onPanel(p)
+    if (p.mode === 'setup' && isOpen(p.slot)) session.noteLoaded(p.slot)
   }
 
   watch(engaged, (on) => !on && settle())
@@ -180,5 +205,14 @@ export const useFollow = defineStore('follow', () => {
 
   const bind = (): (() => void) => window.mp8.midi.onPanel(onPanel)
 
-  return { editorFollows, pianoFollows, reports, chooses, openSlot, onPanel, bind }
+  return {
+    editorFollows,
+    pianoFollows,
+    reports,
+    chooses,
+    openSlot,
+    onPanel,
+    onRemote,
+    bind
+  }
 })

@@ -116,9 +116,8 @@ export class MidiService extends EventEmitter<Events> {
     if (this.timer && !this.isBusy()) this.select(this.wantedInput, this.wantedOutput)
   }
 
-  /** Sends one MP8 dump. Resolves with the time the driver took. */
-  send(bytes: Uint8Array, label: string): Promise<number> {
-    const { kind } = parseDump(bytes)
+  /** Sends one MP8 dump, or a message with the same meaning. Resolves with the time the driver took. */
+  send(bytes: Uint8Array, label: string, kind: DumpKind = parseDump(bytes).kind): Promise<number> {
     if (!this.writerOutput) return Promise.reject(new Error('MP8 output port is not open'))
     return new Promise((resolve, reject) => {
       if (kind === 'current') {

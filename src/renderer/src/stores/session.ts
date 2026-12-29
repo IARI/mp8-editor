@@ -247,7 +247,8 @@ export const useSession = defineStore('session', () => {
       key: b.key,
       inSync: b.rev === docRev(b.key),
       isCurrent: b.key === currentKey.value,
-      via: b.via
+      /** It loaded what it has stored, not what the editor sent. */
+      stored: b.via === 'chosen'
     }
   })
 
@@ -944,7 +945,11 @@ export const useSession = defineStore('session', () => {
     const key = doc.key
     const at = docRev(key)
     try {
-      await window.mp8.midi.sendCurrent(buildCurrentDump(soundOf(doc), deviceChannel.value))
+      const slot =
+        openedSlot.value !== null && canonical(openedSlot.value) === doc.slot
+          ? openedSlot.value
+          : doc.slot
+      await window.mp8.midi.sendCurrent(buildCurrentDump(soundOf(doc), deviceChannel.value), slot)
       lastSent.value = Date.now()
       sendError.value = null
       buffer.value = { key, rev: at, via: 'sent' }
@@ -988,7 +993,7 @@ export const useSession = defineStore('session', () => {
       .slice(0, 60)
     writing.value = true
     try {
-      const result = await window.mp8.midi.writeAll(bytes, label, slots)
+      const result = await window.mp8.midi.writeAll(bytes, label, [...slots])
       // The MP8 now holds this image. The PC's copy is the truth, so there is nothing to confirm.
       const entries = await window.mp8.library.list()
       const entry = entries.find((e) => e.file === result.file) ?? null

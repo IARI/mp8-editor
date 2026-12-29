@@ -92,6 +92,9 @@ watch(flash, (f) => {
       >
         MP8 plays: <b>{{ session.bufferState.name }}</b>
         <template v-if="session.bufferState.inSync"> · in sync</template>
+        <template v-else-if="session.bufferState.stored">
+          · as stored, without your changes</template
+        >
         <template v-else> · not sent yet</template>
       </span>
       <span v-if="status.error" class="error small">{{ status.error }}</span>

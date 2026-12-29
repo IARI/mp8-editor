@@ -54,12 +54,19 @@ const slotBytes = (slot: number): number[] => {
   return [slot >> 7, slot & 0x7f]
 }
 
-/** Stores one setup permanently, like the STORE button. */
-export function storeSetupRequest(slot: number, record: Uint8Array): number[] {
+function setupRequest(command: number, slot: number, record: Uint8Array): number[] {
   if (record.length !== RECORD_SIZE || record.some((b) => b > 0x7f)) throw new Error('Not a setup')
   const body = [...slotBytes(slot), ...record]
-  return [...HEADER, 0x05, ...body, checksum(Uint8Array.from(body)), 0xf7]
+  return [...HEADER, command, ...body, checksum(Uint8Array.from(body)), 0xf7]
 }
+
+/** Stores one setup permanently, like the STORE button. */
+export const storeSetupRequest = (slot: number, record: Uint8Array): number[] =>
+  setupRequest(0x05, slot, record)
+
+/** Plays a setup as if it was stored in this slot, without storing it. */
+export const playSetupRequest = (slot: number, record: Uint8Array): number[] =>
+  setupRequest(0x08, slot, record)
 
 /** Goes to a stored setup. */
 export const chooseRequest = (slot: number): number[] => [
