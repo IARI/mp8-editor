@@ -2,12 +2,15 @@ import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { diffOffsets, getName, setName, slotLabel } from '@shared/mp8/sysex'
 import { pedalTarget, setPedalTarget } from '@shared/mp8/pedal'
-import { chainOf, findFits, layoutOf } from '@shared/mp8/songs'
+import { chainOf, findFits, layoutOf, type Song } from '@shared/mp8/songs'
 import {
   leadingTo,
   moveSong,
+  overwriteCopy,
+  overwritePart,
   swapParts,
   swapSlots,
+  swapWithPart,
   whyNoFit,
   type Arrangement
 } from '@shared/mp8/arrange'
@@ -34,6 +37,8 @@ export interface Plan {
   extra: number[]
   /** Shown after the drop. */
   done: string
+  /** The question for `confirm`. */
+  ask?: { title: string; text: string; yes: string; no: string }
   run: () => boolean
 }
 
@@ -46,6 +51,8 @@ export interface Feedback {
   command?: number
   /** Offer to let the pedal come back: a drop the other way round. */
   back?: { from: number; to: number }
+  /** Offer to add the slot to the song as its next part. */
+  add?: { song: string; slot: number; label: string }
 }
 
 const plural = (n: number, what: string): string => `${n} ${what}${n === 1 ? '' : 's'}`
@@ -130,11 +137,11 @@ export const useArrange = defineStore('arrange', () => {
     const state = session.songs
     const song = songOf(from)
     const there = songOf(to)
+    for (const slot of [from, to])
+      if (session.layout.get(slot)?.guard)
+        return blocked(`${slotLabel(slot)} only repeats the last part, against an extra press`)
+    if (!song && there) return planSwapPart(base)
     if (!song) {
-      if (there)
-        return blocked(
-          `${slotLabel(to)} belongs to the song “${there.name}”. Drag one of its parts to move the song`
-        )
       return arranged(
         base,
         swapSlots(state, from, to, session.recordAt),
@@ -155,6 +162,8 @@ export const useArrange = defineStore('arrange', () => {
         done
       )
     }
+    // Onto a spare template, the song moves. Onto anything else, only this part does.
+    if (there || !songs.free[to]) return planSwapPart(base)
     const length = chainOf(song).length
     const start = song.start! + to - from
     const fits = findFits(state, state, song.id, songs.free)
@@ -177,6 +186,35 @@ export const useArrange = defineStore('arrange', () => {
     )
   }
 
+  /** A part of a song changes places with a setup outside, or with a part of another song. */
+  function planSwapPart(base: Plan): Plan {
+    const { from, to } = base
+    const [a, b] = [session.layout.get(from), session.layout.get(to)]
+    if (a && b && a.setup === b.setup)
+      return {
+        ...base,
+        title: `Both are the same setup, linked with each other`,
+        notes: ['To make one of them different, duplicate another setup onto it (Shift)'],
+        done: 'Nothing changed'
+      }
+    const plain = (slot: number): string => {
+      const p = session.layout.get(slot)
+      return `“${p ? session.songs.setups[p.setup].name : session.slotNames[slot]}”`
+    }
+    const goes = (slot: number, target: number): string => {
+      const song = songOf(target)
+      return song
+        ? `${plain(slot)} becomes part ${session.layout.get(target)!.step! + 1} of “${song.name}”`
+        : `${plain(slot)} goes to ${slotLabel(target)}`
+    }
+    return arranged(
+      base,
+      swapWithPart(session.songs, from, to, crypto.randomUUID(), session.recordAt),
+      `${goes(from, to)}, ${goes(to, from)}`,
+      `${plain(from)} ⇄ ${plain(to)}`
+    )
+  }
+
   /** The copy stands on its own: no part number, no link, and no pedal target set by a song. */
   function copyOf(slot: number): Uint8Array {
     const record = session.recordAt(slot).slice()
@@ -188,15 +226,10 @@ export const useArrange = defineStore('arrange', () => {
 
   function planCopy(base: Plan, blocked: (why: string) => Plan): Plan {
     const { from, to } = base
-    const there = songOf(to)
-    if (there)
-      return blocked(
-        `${slotLabel(to)} belongs to the song “${there.name}” and can't be overwritten`
-      )
-    if (session.layout.has(to))
-      return blocked(`${quote(to)} is linked with a pedal song and can't be overwritten`)
     const record = copyOf(from)
     const name = `“${getName(record)}”`
+    if (songOf(to)) return planCopyToPart(base, blocked, record, name)
+    if (session.layout.has(to)) return planCopyToLinked(base, record, name)
     if (!diffOffsets(record, session.recordAt(to)).length)
       return { ...base, title: `${slotLabel(to)} already holds the same`, done: 'Nothing changed' }
     const stock = songs.free[to]
@@ -210,9 +243,7 @@ export const useArrange = defineStore('arrange', () => {
     plan.notes = []
     if (stock) plan.notes.push(`Replaces a factory template. The MP8 has more of ${quote(to)}`)
     else {
-      plan.status = 'confirm'
-      const draft = session.pendingSlots.has(to) ? ', with changes not written yet' : ''
-      plan.notes.push(`Overwrites ${quote(to)}${draft}. You will be asked first`)
+      confirmOverwrite(plan, quote(to), name)
     }
     if (session.layout.has(from)) plan.notes.push('The copy is separate from the song')
     const leading = leadingTo(to, session.recordAt)
@@ -220,10 +251,143 @@ export const useArrange = defineStore('arrange', () => {
     return plan
   }
 
+  function confirmOverwrite(plan: Plan, old: string, name: string): void {
+    const draft = session.pendingSlots.has(plan.to)
+    plan.status = 'confirm'
+    plan.notes.push(
+      `Overwrites ${old}${draft ? ', with changes not written yet' : ''}. You will be asked first`
+    )
+    plan.ask = {
+      title: `Overwrite ${old} in ${slotLabel(plan.to)}?`,
+      text: `It is replaced by a copy of ${name}${draft ? ', and its changes that are not written yet go with it' : ''}. You can undo it, and the MP8 keeps its setup until you write.`,
+      yes: 'Overwrite',
+      no: 'Keep it'
+    }
+  }
+
+  /** A linked copy outside of the song: nothing is lost, as the setup lives on in the song. */
+  function planCopyToLinked(base: Plan, record: Uint8Array, name: string): Plan {
+    const { from, to } = base
+    const place = session.layout.get(to)!
+    if (session.layout.get(from)?.setup === place.setup)
+      return {
+        ...base,
+        title: `${slotLabel(to)} already holds the same, linked with ${slotLabel(from)}`,
+        done: 'Nothing changed'
+      }
+    const old = `“${place.name}”`
+    const change = overwriteCopy(session.songs, to, record, session.recordAt)
+    const plan = arranged(
+      base,
+      change,
+      `Copy ${name} to ${slotLabel(to)}`,
+      `Copy of ${name} in ${slotLabel(to)}`
+    )
+    plan.notes.push(`${old} stays in its song, at ${slotLabel(change.stays)}`)
+    return plan
+  }
+
+  /** Only this part changes; other parts with the same setup keep it. */
+  function planCopyToPart(
+    base: Plan,
+    blocked: (why: string) => Plan,
+    record: Uint8Array,
+    name: string
+  ): Plan {
+    const { from, to } = base
+    const place = session.layout.get(to)!
+    const song = songOf(to)!
+    if (place.guard)
+      return blocked(`${slotLabel(to)} only repeats the last part, against an extra press`)
+    const part = `part ${place.step! + 1} of “${song.name}”`
+    const same = session.layout.get(from)?.setup === place.setup
+    const old = `“${session.songs.setups[place.setup].name}”`
+    const change = overwritePart(session.songs, to, crypto.randomUUID(), record, session.recordAt)
+    const plan = arranged(
+      base,
+      change,
+      same ? `Separate ${part} from ${slotLabel(from)}` : `Copy ${name} to ${part}`,
+      same ? `${slotLabel(to)} is a separate copy now` : `Copy of ${name} is ${part}`
+    )
+    // Also if the contents are the same: from now on it can be changed on its own.
+    plan.status = 'ok'
+    if (same) {
+      plan.title = `Separate ${part} from ${slotLabel(from)}`
+      plan.done = `${slotLabel(to)} is a separate copy now`
+      plan.notes.push('It keeps its sounds, but you can change it on its own')
+    } else if (change.stays !== null) plan.notes.push(`${old} stays in ${slotLabel(change.stays)}`)
+    else confirmOverwrite(plan, old, name)
+    return plan
+  }
+
+  /** In a song, the pedal follows the order of the parts, so a new target is a new part. */
+  function planPedalInSong(base: Plan, blocked: (why: string) => Plan, song: Song): Plan {
+    const { from, to } = base
+    const place = session.layout.get(from)!
+    if (place.guard)
+      return blocked(`${slotLabel(from)} only repeats the last part, against an extra press`)
+    const step = place.step!
+    const last = step === song.steps.length - 1
+    const target = session.layout.get(to)
+    /** A song that is on the MP8 only moves after a question. */
+    const placed = (start: number | null, plan: Plan): Plan => {
+      if (start === null) return blocked(`There is no room for “${song.name}” with one more part`)
+      if (start === song.start) return plan
+      const where = `“${song.name}” starts at ${slotLabel(start)} then, not at ${slotLabel(song.start!)}`
+      return {
+        ...plan,
+        status: 'confirm',
+        notes: [...plan.notes, where],
+        ask: {
+          title: 'Move the song?',
+          text: `It needs more slots in a row than there are at its place. ${where}.`,
+          yes: `Move to ${slotLabel(start)}`,
+          no: 'Cancel'
+        }
+      }
+    }
+    const commit = (act: () => boolean) => (): boolean => {
+      if (act()) return true
+      if (songs.pendingMove?.song !== song.id) return false
+      songs.pendingMove.apply()
+      return true
+    }
+    if (target?.song === song.id) {
+      if (!last && target.step === step + 1)
+        return { ...base, title: 'The pedal goes there already', done: 'Nothing changed' }
+      if (last && target.step === 0 && !target.guard) {
+        const loop = !song.loop
+        const title = loop
+          ? `The pedal goes from the last part of “${song.name}” back to the first`
+          : `The pedal leaves “${song.name}” after the last part`
+        return placed(songs.placeWithLoop(song, loop), {
+          ...base,
+          status: 'ok',
+          title,
+          done: title,
+          run: commit(() => songs.setLoop(song, loop))
+        })
+      }
+      return blocked(
+        `In “${song.name}”, the pedal follows the order of the parts. Drag a part onto another to swap them`
+      )
+    }
+    const name = target ? `“${session.songs.setups[target.setup].name}”` : quote(to)
+    const title = `Add ${name} to “${song.name}” as part ${step + 2}`
+    return placed(songs.placeWithSlot(song, to, step + 1), {
+      ...base,
+      status: 'ok',
+      title,
+      notes: last ? [] : [`The parts after it follow later by one`],
+      done: `${name} is part ${step + 2} of “${song.name}”`,
+      run: commit(() => songs.addSlot(song, to, step + 1))
+    })
+  }
+
   function planPedal(base: Plan, blocked: (why: string) => Plan): Plan {
     const { from, to } = base
     const song = songOf(from)
-    if (song) return blocked(`The song “${song.name}” sets where the pedal goes from here`)
+    if (song) return planPedalInSong(base, blocked, song)
     const old = pedalTarget(session.recordAt(from))
     const lead = (target: number | null, done: string) => (): boolean => {
       const record = session.recordAt(from).slice()
@@ -261,6 +425,7 @@ export const useArrange = defineStore('arrange', () => {
     const command = session.undoStack.at(-1)?.id
     const canReturn =
       p.mode === 'pedal' &&
+      !session.layout.get(p.from)?.song &&
       pedalTarget(session.recordAt(p.from)) === p.to &&
       !session.layout.get(p.to)?.song &&
       pedalTarget(session.recordAt(p.to)) !== p.from
@@ -270,8 +435,32 @@ export const useArrange = defineStore('arrange', () => {
       mode: p.mode,
       slots: p.mode === 'pedal' ? [p.from, p.to] : [...p.names.keys(), ...p.extra],
       command: changed && command !== top ? command : undefined,
-      back: canReturn ? { from: p.to, to: p.from } : undefined
+      back: canReturn ? { from: p.to, to: p.from } : undefined,
+      add: p.mode === 'copy' ? addOffer(p) : undefined
     }
+  }
+
+  /** A copy out of a song, or right behind one, is likely meant to be its next part. */
+  function addOffer(p: Plan): Feedback['add'] {
+    if (session.layout.has(p.to)) return
+    const behind = (s: Song): boolean => s.start !== null && s.start + chainOf(s).length === p.to
+    const song = songOf(p.from) ?? songs.list.find(behind)
+    if (!song || songs.placeWithSlot(song, p.to) !== song.start) return
+    return {
+      song: song.id,
+      slot: p.to,
+      label: `Add as part ${song.steps.length + 1} of “${song.name}”`
+    }
+  }
+  function acceptAdd(): void {
+    const add = feedback.value?.add
+    const song = songs.list.find((s) => s.id === add?.song)
+    if (!add || !song || busy.value) return
+    const slots = [add.slot]
+    const text = `${quote(add.slot)} is part ${song.steps.length + 1} of “${song.name}”`
+    feedback.value = songs.addSlot(song, add.slot)
+      ? { text, tone: 'ok', mode: 'copy', slots, command: session.undoStack.at(-1)?.id }
+      : { text: songs.error ?? 'It does not fit', tone: 'bad', mode: 'copy', slots: [] }
   }
 
   /** Drops a setup. What it does is worked out anew, as anything may have changed meanwhile. */
@@ -298,5 +487,5 @@ export const useArrange = defineStore('arrange', () => {
     else if (p.status !== 'same') perform(p)
   }
 
-  return { feedback, asking, busy, plan, drop, answer }
+  return { feedback, asking, busy, plan, drop, answer, acceptAdd }
 })

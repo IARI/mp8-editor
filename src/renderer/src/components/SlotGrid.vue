@@ -280,6 +280,8 @@ const rows = computed(() => {
         index,
         name: after ?? name,
         pending: session.pendingSlots.has(index),
+        // Same data as a part of a song, but outside of it.
+        linked: after === undefined && !!place && !place.song ? place.setup : null,
         song: after === undefined ? !!place?.song : p!.songSlots.has(index),
         status: plans.value?.[index % 32].status,
         source: source.value === index,
@@ -301,9 +303,17 @@ const rows = computed(() => {
   )
 })
 
-function title(cell: { index: number; name: string; song: boolean; pending: boolean }): string {
+function title(cell: {
+  index: number
+  name: string
+  song: boolean
+  linked: string | null
+  pending: boolean
+}): string {
   if (mode.value) return ''
+  const partner = [...session.layout].find(([, p]) => p.song && p.setup === cell.linked)?.[0]
   const more = [
+    partner !== undefined && `linked with ${slotLabel(partner)}: always the same setup`,
     cell.song && 'part of a pedal song',
     cell.pending && 'changed, not written yet'
   ].filter(Boolean)
@@ -353,7 +363,7 @@ function drawArrows(): void {
   const d = drag.value
   const from = d?.mode === 'pedal' ? spot(d.from) : null
   arrows.value = []
-  if (!d || !from || !area.value || session.layout.get(d.from)?.song) return
+  if (!d || !from || !area.value || active.value?.status === 'blocked') return
   const old = pedalTarget(session.recordAt(d.from))
   const oldSpot = old !== null && old !== d.from && old !== d.to ? spot(old) : null
   if (oldSpot) arrows.value.push({ d: route(from, oldSpot), kind: 'old' })
@@ -493,6 +503,7 @@ const spoken = computed(() => {
             >
               <span class="cell-name"
                 ><span v-if="cell.song || cell.extra" class="foot" aria-hidden="true">👣</span
+                ><span v-else-if="cell.linked" class="foot" aria-hidden="true">🔗</span
                 >{{ cell.name }}</span
               >
               <span v-if="cell.sign" class="cell-sign" aria-hidden="true">{{ cell.sign }}</span>
@@ -537,6 +548,9 @@ const spoken = computed(() => {
               @click="arrange.drop('pedal', arrange.feedback.back.from, arrange.feedback.back.to)"
             >
               …and back
+            </button>
+            <button v-if="arrange.feedback.add" class="btn small" @click="arrange.acceptAdd()">
+              {{ arrange.feedback.add.label }}
             </button>
             <button
               v-if="arrange.feedback.command !== undefined"
@@ -592,19 +606,15 @@ const spoken = computed(() => {
           aria-describedby="ask-text"
           :style="dialogAt"
         >
-          <b id="ask-title">
-            Overwrite “{{ session.slotNames[arrange.asking.to] }}” in
-            {{ slotLabel(arrange.asking.to) }}?
-          </b>
-          <p id="ask-text">
-            It is replaced by a copy of “{{ arrange.asking.names.get(arrange.asking.to) }}”<template
-              v-if="session.pendingSlots.has(arrange.asking.to)"
-              >, and its changes that are not written yet go with it</template
-            >. You can undo it, and the MP8 keeps its setup until you write.
-          </p>
+          <b id="ask-title">{{ arrange.asking.ask?.title }}</b>
+          <p id="ask-text">{{ arrange.asking.ask?.text }}</p>
           <div class="ask-buttons">
-            <button ref="no" class="btn small" @click="answer(false)">Keep it</button>
-            <button class="btn small warn" @click="answer(true)">Overwrite</button>
+            <button ref="no" class="btn small" @click="answer(false)">
+              {{ arrange.asking.ask?.no }}
+            </button>
+            <button class="btn small warn" @click="answer(true)">
+              {{ arrange.asking.ask?.yes }}
+            </button>
           </div>
         </div>
       </div>

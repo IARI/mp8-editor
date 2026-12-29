@@ -2,9 +2,11 @@
  * Moving setups between slots. Pedal targets name slots, so everything that leads to a setup has to
  * follow it to its new place. Pure, like songs.ts: works out the new contents, changes nothing.
  */
-import { pedalTarget, setPedalTarget } from './pedal'
+import { forSlot, pedalTarget, setPedalTarget } from './pedal'
 import {
   chainOf,
+  contentOf,
+  dropUnused,
   layoutOf,
   planChange,
   type Fit,
@@ -12,7 +14,7 @@ import {
   type Song,
   type SongState
 } from './songs'
-import { SETUP_COUNT, diffOffsets } from './sysex'
+import { SETUP_COUNT, diffOffsets, getName } from './sysex'
 
 export interface Arrangement {
   /** The same object as before if no song data changed. */
@@ -121,6 +123,206 @@ export function swapParts(
     [start + j, start + i]
   ])
   return moveParts(state, { ...state, songs }, moved, recordAt)
+}
+
+// ------------------------------------------------------------------ into and out of songs
+
+const patchSetup = (state: SongState, id: string, change: Partial<LinkedSetup>): SongState => ({
+  ...state,
+  setups: { ...state.setups, [id]: { ...state.setups[id], ...change } }
+})
+
+function setStep(state: SongState, songId: string, step: number, setup: string): SongState {
+  const songs = state.songs.map((s) =>
+    s.id === songId ? { ...s, steps: s.steps.map((id, i) => (i === step ? setup : id)) } : s
+  )
+  return { ...state, songs }
+}
+
+/**
+ * Gives setups whose own slot was taken another one: a part of a song that shows them. If that is
+ * the own slot of a setup hidden behind it, that one moves on in turn, to a part that shows it.
+ */
+function rehome(state: SongState, ids: string[]): SongState {
+  let next = state
+  const parts = [...layoutOf(state)].filter(([, p]) => p.song && !p.guard)
+  const queue = [...ids]
+  for (let id = queue.pop(); id !== undefined; id = queue.pop()) {
+    const own = parts.filter(([, p]) => p.setup === id).map(([slot]) => slot)
+    const ownerOf = (slot: number): LinkedSetup | undefined =>
+      Object.values(next.setups).find((s) => s.home === slot)
+    const slot = own.find((x) => !ownerOf(x)) ?? own[0]
+    if (slot === undefined) continue
+    const hidden = ownerOf(slot)
+    if (hidden) {
+      next = patchSetup(next, hidden.id, { home: null })
+      queue.push(hidden.id)
+    }
+    next = patchSetup(next, id, { home: slot })
+  }
+  return next
+}
+
+/**
+ * Gives the setups that now sit in these slots their own slot there, unless they have one
+ * elsewhere. A slot can also be the own slot of a setup that a song hides; that one moves on to a
+ * part where it can be seen, so that no slot ever has two owners.
+ */
+function settle(state: SongState, now: ReadonlyMap<number, string>): SongState {
+  let next = state
+  const owners = Object.values(state.setups).filter((s) => s.home !== null && now.has(s.home))
+  const sitting = new Set(now.values())
+  for (const s of owners) next = patchSetup(next, s.id, { home: null })
+  for (const [slot, id] of now)
+    if (next.setups[id]?.home === null) next = patchSetup(next, id, { home: slot })
+  return rehome(
+    next,
+    owners.filter((s) => !sitting.has(s.id)).map((s) => s.id)
+  )
+}
+
+/**
+ * New contents of all slots after songs changed what they hold, while every song stays where it
+ * is. `data` has the setups that `prev` doesn't know, `plain` the slots that belong to no song.
+ */
+function rebuild(
+  prev: SongState,
+  next: SongState,
+  recordAt: RecordAt,
+  data: Record<string, Uint8Array>,
+  plain: ReadonlyMap<number, Uint8Array>,
+  moved: Map<number, number>
+): Arrangement {
+  const before = layoutOf(prev)
+  const contents = new Map<string, Uint8Array>()
+  const content = (id: string): Uint8Array => {
+    if (!contents.has(id)) contents.set(id, data[id] ?? contentOf(prev, id, recordAt)!)
+    return contents.get(id)!
+  }
+  /** Where the pedal went from a setup's own slot, which a song may hide. */
+  const ownTarget = (id: string): number | null => {
+    const s = prev.setups[id]
+    const target =
+      !s || (s.home !== null && !before.get(s.home)?.song)
+        ? pedalTarget(s ? recordAt(s.home!) : content(id))
+        : (s.pedal ?? null)
+    return target === null ? null : (moved.get(target) ?? target)
+  }
+  const setups = Object.fromEntries(
+    Object.values(next.setups).map((s) => [
+      s.id,
+      s.home === null ? s : { ...s, pedal: ownTarget(s.id) }
+    ])
+  )
+  const state = remapState({ ...next, setups }, moved, false)
+  const layout = layoutOf(state)
+  const owned = new Set(Object.values(setups).map((s) => s.home))
+  const backup: Record<number, number[]> = {}
+  const records = new Map<number, Uint8Array>()
+  for (let slot = 0; slot < SETUP_COUNT; slot++) {
+    const p = layout.get(slot)
+    const record = !p
+      ? remap(plain.get(slot) ?? recordAt(slot), moved)
+      : forSlot(content(p.setup), p.name, p.song ? (p.pedal ?? null) : ownTarget(p.setup))
+    if (diffOffsets(record, recordAt(slot)).length) records.set(slot, record)
+    // What the slot gets back when the song leaves it: what was there, or else what it holds.
+    if (p?.song && !owned.has(slot))
+      backup[slot] =
+        state.backup[slot] ??
+        Array.from(forSlot(content(p.setup), state.setups[p.setup].name, null))
+  }
+  return { state: { ...state, backup }, records, moved }
+}
+
+/** Overwrites a linked copy outside of the songs. Its setup lives on in a song, at `stays`. */
+export function overwriteCopy(
+  state: SongState,
+  slot: number,
+  record: Uint8Array,
+  recordAt: RecordAt
+): Arrangement & { stays: number } {
+  const id = layoutOf(state).get(slot)!.setup
+  const next = rehome(patchSetup(state, id, { home: null }), [id])
+  const stays = next.setups[id].home!
+  return { ...rebuild(state, next, recordAt, {}, new Map([[slot, record]]), new Map()), stays }
+}
+
+/**
+ * Puts a new setup into the song part at `slot`. `stays` is where the setup that was there can
+ * still be found, null if this was the only place.
+ */
+export function overwritePart(
+  state: SongState,
+  slot: number,
+  id: string,
+  record: Uint8Array,
+  recordAt: RecordAt
+): Arrangement & { stays: number | null } {
+  const place = layoutOf(state).get(slot)!
+  let next = setStep(state, place.song!, place.step!, id)
+  next = { ...next, setups: { ...next.setups, [id]: { id, name: getName(record), home: null } } }
+  next = settle(dropUnused(next), new Map([[slot, id]]))
+  const rest = [...layoutOf(state)].filter(([s, p]) => p.setup === place.setup && s !== slot)
+  const stays = rest.find(([, p]) => !p.guard)?.[0] ?? null
+  return { ...rebuild(state, next, recordAt, { [id]: record }, new Map(), new Map()), stays }
+}
+
+/**
+ * Two setups change places, at least one of them a part of a song (not both of the same one). The
+ * songs stay where they are. `id` is for a setup that joins a song for the first time.
+ */
+export function swapWithPart(
+  state: SongState,
+  a: number,
+  b: number,
+  id: string,
+  recordAt: RecordAt
+): Arrangement {
+  const layout = layoutOf(state)
+  const moved = new Map([
+    [a, b],
+    [b, a]
+  ])
+  const data: Record<string, Uint8Array> = {}
+  let next = state
+  const setupAt = (slot: number): string => {
+    const known = layout.get(slot)?.setup
+    if (known) return known
+    data[id] = recordAt(slot)
+    next = {
+      ...next,
+      setups: { ...next.setups, [id]: { id, name: getName(data[id]), home: slot } }
+    }
+    return id
+  }
+  const [atA, atB] = [setupAt(a), setupAt(b)]
+  for (const [slot, setup] of [
+    [a, atB],
+    [b, atA]
+  ] as const) {
+    const p = layout.get(slot)
+    if (p?.song) next = setStep(next, p.song, p.step!, setup)
+  }
+  const plain = new Map<number, Uint8Array>()
+  const all = next
+  next = settle(
+    dropUnused(next),
+    new Map([
+      [a, atB],
+      [b, atA]
+    ])
+  )
+  for (const [slot, setup] of [
+    [a, atB],
+    [b, atA]
+  ] as const) {
+    if (layout.get(slot)?.song || next.setups[setup]?.home === slot) continue
+    // It is in no song any more, or its own slot is elsewhere: from now on it stands on its own.
+    const { name, pedal } = all.setups[setup]
+    const record = data[setup] ?? contentOf(state, setup, recordAt)!
+    plain.set(slot, forSlot(record, name, setup === id ? pedalTarget(record) : (pedal ?? null)))
+  }
+  return rebuild(state, next, recordAt, data, plain, moved)
 }
 
 /** Why a song can't start at a slot: the first slot in the way, or the end of the 256 slots. */

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
-import { RECORD_SIZE, getName, parseDump, setName, slotLabel } from '@shared/mp8/sysex'
+import { RECORD_SIZE, getName, parseDump, setName } from '@shared/mp8/sysex'
 import { SECTIONS, field } from '@shared/mp8/layout'
 import { pedalTarget, setPedalTarget } from '@shared/mp8/pedal'
 import { checkSongsFile } from '@shared/mp8/songs'
@@ -193,14 +193,60 @@ describe('moving setups in the grid', () => {
   })
 
   describe('swap with songs', () => {
-    it('refuses to put a setup into a song', async () => {
-      const { session, arrange } = await afrika()
-      const before = image(session)
-      expect(arrange.plan('swap', 3, 189)).toMatchObject({ status: 'blocked' })
-      arrange.drop('swap', 3, 189)
-      expect(arrange.feedback).toMatchObject({ tone: 'bad' })
-      expect(arrange.feedback!.text).toContain('belongs to the song “Afrika”')
-      expect(image(session)).toEqual(before)
+    it('puts a setup into a song, and the part that was there takes its slot', async () => {
+      const { session, songs, arrange } = await afrika()
+      session.setPedal(3, 9)
+      session.setPedal(7, 3)
+      expect(arrange.plan('swap', 3, 189).title).toBe(
+        '“Setup 3” becomes part 2 of “Afrika”, “Afrika Solo” goes to 1-1-D'
+      )
+      oneStep(session, () => arrange.drop('swap', 3, 189))
+      expect([188, 189, 190, 3].map((i) => nameAt(session, i))).toEqual([
+        '1 Afrika',
+        '2 Setup 3',
+        '3 Afrika',
+        'Afrika Solo'
+      ])
+      expect(session.layout.has(3)).toBe(false)
+      expect(targetOf(session, 7)).toBe(189) // still leads to Setup 3
+      validSongs(session)
+      songs.remove(songs.current!.id)
+      expect([189, 190].map((i) => nameAt(session, i))).toEqual(['Setup 3', 'Afrika'])
+      expect(targetOf(session, 189)).toBe(9)
+    })
+
+    it('takes one part out if others keep the same setup', async () => {
+      const { session, songs, arrange } = await afrika()
+      oneStep(session, () => arrange.drop('swap', 188, 4))
+      expect([188, 189, 190, 4].map((i) => nameAt(session, i))).toEqual([
+        '1 Setup 4',
+        '2 Afrika Solo',
+        '3 Afrika',
+        'Afrika'
+      ])
+      validSongs(session)
+      songs.remove(songs.current!.id)
+      expect([188, 189, 190, 4].map((i) => nameAt(session, i))).toEqual([
+        'Setup 4',
+        'Afrika Solo',
+        'Afrika',
+        'Afrika'
+      ])
+    })
+
+    it('swaps parts of two songs', async () => {
+      const { session, songs, arrange } = await afrika()
+      songs.create(5)
+      songs.addSlot(songs.current!, 6)
+      const at = songs.current!.start!
+      oneStep(session, () => arrange.drop('swap', 189, at))
+      expect(nameAt(session, 189)).toBe('2 Setup 5')
+      expect(nameAt(session, at)).toBe('1 Afrika Solo')
+      validSongs(session)
+      for (const id of songs.list.map((x) => x.id)) songs.remove(id)
+      const all = image(session).map(getName)
+      for (const n of ['Setup 5', 'Setup 6', 'Afrika', 'Afrika Solo'])
+        expect(all.filter((x) => x === n)).toHaveLength(1)
     })
 
     it('moves the whole song by any of its parts, and pedals that lead into it', async () => {
@@ -224,12 +270,13 @@ describe('moving setups in the grid', () => {
       validSongs(session)
     })
 
-    it('says what is in the way of a song', async () => {
+    it('only moves a song onto spare templates, and says what is in the way', async () => {
       const { arrange } = await afrika()
-      expect(arrange.plan('swap', 188, 4).title).toContain('would overwrite “Setup 4” in 1-2-A')
-      expect(arrange.plan('swap', 190, 1).title).toContain('would not fit')
-      // By one slot: Superstition would be lost.
-      expect(arrange.plan('swap', 190, 191).title).toContain('“Superstition”')
+      // 6-5-D is a template, but the third part would land on it, not the first.
+      expect(arrange.plan('swap', 188, 180).title).toContain('Move the whole song')
+      expect(arrange.plan('swap', 188, 187)).toMatchObject({ status: 'ok' })
+      expect(arrange.plan('swap', 190, 16).title).toMatch(/would overwrite “Setup 1[45]”/)
+      expect(arrange.plan('swap', 190, 191).title).toContain('“Superstition” becomes part 3')
     })
 
     it('two parts of a song change places, and the song stays', async () => {
@@ -294,12 +341,90 @@ describe('moving setups in the grid', () => {
       expect(session.recordAt(190)[VOL]).toBe(190 % 128)
     })
 
-    it('never overwrites a song or a linked setup', async () => {
-      const { songs, arrange } = await setup()
+    it('overwrites a linked copy without asking, as its setup lives on in the song', async () => {
+      const { session, songs, arrange } = await setup()
       songs.create(190)
       songs.setStart(songs.current!, 48)
-      expect(arrange.plan('copy', 3, 48).status).toBe('blocked')
-      expect(arrange.plan('copy', 3, 190).status).toBe('blocked')
+      const id = songs.current!.steps[0]
+      expect(arrange.plan('copy', 48, 190)).toMatchObject({ status: 'same' })
+      expect(arrange.plan('swap', 190, 48)).toMatchObject({ status: 'same' })
+      expect(arrange.plan('copy', 3, 190)).toMatchObject({
+        status: 'ok',
+        notes: ['“Afrika” stays in its song, at 2-5-A']
+      })
+      oneStep(session, () => arrange.drop('copy', 3, 190))
+      expect(session.songs.setups[id].home).toBe(48)
+      expect(session.layout.has(190)).toBe(false)
+      validSongs(session)
+      songs.remove(songs.current!.id)
+      expect([48, 190].map((i) => nameAt(session, i))).toEqual(['Afrika', 'Setup 3'])
+    })
+
+    it('replaces one part of a song by a separate copy', async () => {
+      const { session, songs, arrange } = await afrika()
+      // Afrika is also part 1, so nothing is lost.
+      expect(arrange.plan('copy', 189, 190).status).toBe('ok')
+      oneStep(session, () => arrange.drop('copy', 189, 190))
+      expect([188, 189, 190].map((i) => nameAt(session, i))).toEqual([
+        '1 Afrika',
+        '2 Afrika Solo',
+        '3 Afrika Solo'
+      ])
+      validSongs(session)
+      session.openSlot(190)
+      session.setField(INT1, VOLUME, 3)
+      session.setName('Afrika Solo II')
+      expect(session.recordAt(189)[VOL]).toBe(189 % 128)
+      expect(nameAt(session, 189)).toBe('2 Afrika Solo')
+      songs.remove(songs.current!.id)
+      expect([188, 189, 190].map((i) => nameAt(session, i))).toEqual([
+        'Afrika',
+        'Afrika Solo',
+        'Afrika Solo II'
+      ])
+    })
+
+    it('asks before the only copy of a part is lost, and separates equal parts', async () => {
+      const { session, arrange } = await afrika()
+      arrange.drop('copy', 3, 189)
+      expect(arrange.asking!.ask!.title).toBe('Overwrite “Afrika Solo” in 6-8-B?')
+      oneStep(session, () => arrange.answer(true))
+      expect(nameAt(session, 189)).toBe('2 Setup 3')
+      validSongs(session)
+      oneStep(session, () => arrange.drop('copy', 188, 190))
+      expect(session.layout.get(188)!.setup).not.toBe(session.layout.get(190)!.setup)
+      session.openSlot(190)
+      session.setField(INT1, VOLUME, 5)
+      expect(session.recordAt(188)[VOL]).toBe(190 % 128)
+    })
+
+    it('Afrika, Solo, and a second Solo in place of the old Afrika', async () => {
+      const { session, songs, arrange } = await afrika()
+      songs.removeStep(songs.current!, 2)
+      songs.setLoop(songs.current!, true)
+      expect([188, 189, 190].map((i) => nameAt(session, i))).toEqual([
+        '1 Afrika',
+        '2 Afrika Solo',
+        'Afrika'
+      ])
+      expect(arrange.plan('swap', 190, 188).title).toContain('same setup')
+      arrange.drop('copy', 189, 190)
+      expect(arrange.asking).toBeNull()
+      expect(arrange.feedback!.add!.label).toBe('Add as part 3 of “Afrika”')
+      oneStep(session, () => arrange.acceptAdd())
+      expect(songs.list[0]).toMatchObject({ start: 188 })
+      expect(songs.list[0].steps).toHaveLength(3)
+      expect([188, 189, 190].map((i) => nameAt(session, i))).toEqual([
+        '1 Afrika',
+        '2 Afrika Solo',
+        '3 Afrika Solo'
+      ])
+      expect(targetOf(session, 190)).toBe(188)
+      validSongs(session)
+      session.openSlot(190)
+      session.setName('Afrika Solo II')
+      expect(nameAt(session, 189)).toBe('2 Afrika Solo')
+      expect(nameAt(session, 188)).toBe('1 Afrika')
     })
   })
 
@@ -318,12 +443,40 @@ describe('moving setups in the grid', () => {
       expect(targetOf(session, 3)).toBeNull()
     })
 
-    it('can lead into a song, but not out of one', async () => {
+    it('can lead into a song', async () => {
       const { session, arrange } = await afrika()
       arrange.drop('pedal', 3, 188)
       expect(targetOf(session, 3)).toBe(188)
       expect(arrange.feedback!.back).toBeUndefined()
-      expect(arrange.plan('pedal', 189, 3).status).toBe('blocked')
+    })
+
+    it('from a part of a song, adds the target as the next part', async () => {
+      const { session, songs, arrange } = await afrika()
+      expect(arrange.plan('pedal', 188, 189).status).toBe('same')
+      expect(arrange.plan('pedal', 188, 190).status).toBe('blocked')
+      // Four parts don't fit at 6-8-A, where Superstition is in the way.
+      session.songMeta = { ...session.songMeta, written: { [songs.list[0].id]: true } }
+      arrange.drop('pedal', 188, 3)
+      expect(arrange.asking!.ask!.title).toBe('Move the song?')
+      oneStep(session, () => arrange.answer(true))
+      const { start, steps } = songs.list[0]
+      expect(start).not.toBe(188)
+      expect(steps.map((_, i) => nameAt(session, start! + i))).toEqual([
+        '1 Afrika',
+        '2 Setup 3',
+        '3 Afrika Solo',
+        '4 Afrika'
+      ])
+      validSongs(session)
+    })
+
+    it('from the last part to the first, the song starts over, and back', async () => {
+      const { session, songs, arrange } = await afrika()
+      oneStep(session, () => arrange.drop('pedal', 190, 188))
+      expect(songs.list[0].loop).toBe(true)
+      expect(targetOf(session, 190)).toBe(188)
+      arrange.drop('pedal', 190, 188)
+      expect(songs.list[0].loop).toBe(false)
     })
   })
 
@@ -340,30 +493,58 @@ describe('moving setups in the grid', () => {
     expect(session.undoStack).toHaveLength(0)
   })
 
-  it('random drops keep every setup, every song and every pedal, and undo to the start', async () => {
-    let seed = 11
+  it('random drops never lose a setup unasked or break a song, and undo to the start', async () => {
+    let seed = Number(process.env['ARRANGE_SEED'] ?? 11)
     const rnd = (n: number): number => (seed = (seed * 48271) % 2147483647) % n
     const { session, songs, arrange } = await afrika()
+    songs.create(5)
+    songs.addSlot(songs.current!, 6)
     session.setPedal(7, 188)
     session.setPedal(8, 191)
+    // Every setup is known by its volume, as names change with the part numbers.
     const start = image(session)
+    const songsAtStart = session.songs
     const steps = session.undoStack.length
-    const slots = [3, 7, 8, 176, 180, 188, 189, 190, 191, 48, 255]
-    for (let i = 0; i < 60; i++) {
-      arrange.drop('swap', slots[rnd(slots.length)], slots[rnd(slots.length)])
-      validSongs(session)
-      const all = image(session).map(getName)
-      for (const n of ['Setup 3', 'Setup 7', 'Setup 8', 'Superstition'])
-        expect(all.filter((x) => x === n)).toHaveLength(1)
-      // The pedal still leads to the same setups.
-      expect(all[targetOf(session, all.indexOf('Setup 8'))!]).toBe('Superstition')
-      const part = session.layout.get(targetOf(session, all.indexOf('Setup 7'))!)
-      expect(session.songs.setups[part!.setup].name).toBe('Afrika')
+    const other = songs.current!.start!
+    const slots = [3, 5, 6, 7, 8, 48, 176, 180, 188, 189, 190, 191, 255, other, other + 1]
+    const held = (): Set<string> => {
+      const base = (slot: number, name: string): string => {
+        const p = session.layout.get(slot)
+        return p ? session.songs.setups[p.setup].name : name
+      }
+      return new Set(image(session).map((r, slot) => base(slot, getName(r))))
     }
-    expect(songs.list).toHaveLength(1)
-    expect(session.undoStack.length).toBeGreaterThan(steps + 10)
+    let done = 0
+    for (let i = 0; i < Number(process.env['ARRANGE_DROPS'] ?? 120); i++) {
+      const mode = (['swap', 'copy', 'pedal'] as const)[rnd(3)]
+      const before = held()
+      arrange.drop(mode, slots[rnd(slots.length)], slots[rnd(slots.length)])
+      const asked = arrange.asking
+      if (asked) arrange.answer(!!asked.ask!.title.startsWith('Move') || rnd(4) === 0)
+      else {
+        if (arrange.feedback?.add && rnd(2)) arrange.acceptAdd()
+        for (const n of before) expect(held(), `${mode} ${i} lost ${n}`).toContain(n)
+      }
+      if (arrange.feedback?.tone === 'ok') done++
+      validSongs(session)
+      for (const [slot, p] of session.layout)
+        if (p.song) {
+          const own = Object.values(session.songs.setups).some((x) => x.home === slot)
+          expect(own || slot in session.songs.backup).toBe(true)
+        }
+      const homes = Object.values(session.songs.setups).flatMap((x) => x.home ?? [])
+      expect(new Set(homes).size).toBe(homes.length)
+      if (i % 20) continue
+      // Every setup also survives when the songs are deleted.
+      const all = held()
+      const top = session.undoStack.length
+      for (const id of songs.list.map((x) => x.id)) songs.remove(id)
+      for (const n of all) expect(held(), `deleting songs at ${i} lost ${n}`).toContain(n)
+      while (session.undoStack.length > top) session.undo()
+    }
+    expect(done).toBeGreaterThan(30)
     while (session.undoStack.length > steps) session.undo()
     expect(image(session)).toEqual(start)
-    expect(slotLabel(songs.list[0].start!)).toBe('6-8-A')
-  })
+    expect(session.songs).toEqual(songsAtStart)
+  }, 60_000)
 })

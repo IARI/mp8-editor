@@ -174,7 +174,7 @@ export function useAgentCommands(): (command: string, input: unknown) => Promise
       case 'extra_press_protection':
         return songs.setGuard(song, need(p.on, 'on'))
       case 'start_over':
-        return songs.setLoop(song, need(p.on, 'on'))
+        return void songs.setLoop(song, need(p.on, 'on'))
       case 'move_to': {
         const start = optionalSlot(p.slot)
         if (start !== null && !songFits(song.id, start))

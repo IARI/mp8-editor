@@ -91,6 +91,19 @@ export const useSongs = defineStore('songs', () => {
     return true
   }
 
+  /**
+   * Where a changed song would go: null if it fits nowhere. It keeps its place if possible, but
+   * one that is not on the MP8 yet goes wherever it fits best.
+   */
+  function placeFor(next: SongState, songId: string): number | null {
+    const pruned = dropUnused(next)
+    const song = pruned.songs.find((s) => s.id === songId)!
+    const found = findFits(session.songs, pruned, songId, free.value)
+    const stays = found.some((f) => f.start === song.start)
+    if (stays && (song.pinned || session.songMeta.written[songId])) return song.start
+    return found[0]?.start ?? null
+  }
+
   function patchSong(id: string, change: Partial<Song>, state = session.songs): SongState {
     return { ...state, songs: state.songs.map((s) => (s.id === id ? { ...s, ...change } : s)) }
   }
@@ -141,14 +154,26 @@ export const useSongs = defineStore('songs', () => {
     session.commitSongs(`Song name → "${clean}"`, patchSong(id, { name: clean }))
   }
 
-  function addSlot(song: Song, slot: number): boolean {
+  /** The setup in `slot` becomes a part of the song: the last one, or the one with index `at`. */
+  function withSlot(
+    song: Song,
+    slot: number,
+    at = song.steps.length
+  ): { state: SongState; name: string } {
     const { state, setup } = linkSlot(session.songs, slot)
-    return commitSong(
-      `${song.name}: add "${state.setups[setup].name}"`,
-      patchSong(song.id, { steps: [...song.steps, setup] }, state),
-      song.id
-    )
+    const steps = [...song.steps]
+    steps.splice(at, 0, setup)
+    return { state: patchSong(song.id, { steps }, state), name: state.setups[setup].name }
   }
+  function addSlot(song: Song, slot: number, at?: number): boolean {
+    const { state, name } = withSlot(song, slot, at)
+    return commitSong(`${song.name}: add "${name}"`, state, song.id)
+  }
+  /** Where the song would start then, null if it fits nowhere. */
+  const placeWithSlot = (song: Song, slot: number, at?: number): number | null =>
+    placeFor(withSlot(song, slot, at).state, song.id)
+  const placeWithLoop = (song: Song, loop: boolean): number | null =>
+    placeFor(patchSong(song.id, { loop }), song.id)
   function addSetup(song: Song, setup: string): boolean {
     return commitSong(
       `${song.name}: add "${session.songs.setups[setup].name}"`,
@@ -187,8 +212,8 @@ export const useSongs = defineStore('songs', () => {
       song.id
     )
   }
-  function setLoop(song: Song, loop: boolean): void {
-    commitSong(
+  function setLoop(song: Song, loop: boolean): boolean {
+    return commitSong(
       `${song.name}: start over after the last part ${loop ? 'on' : 'off'}`,
       patchSong(song.id, { loop }),
       song.id
@@ -241,6 +266,8 @@ export const useSongs = defineStore('songs', () => {
     remove,
     rename,
     addSlot,
+    placeWithSlot,
+    placeWithLoop,
     addSetup,
     removeStep,
     moveStep,

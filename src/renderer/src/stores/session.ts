@@ -630,8 +630,12 @@ export const useSession = defineStore('session', () => {
           after: offsets.map((o) => record[o])
         })
     }
-    if (!patches.length) return false
     const before = songs.value
+    if (!patches.length && change.state === before) return false
+    const bases = { ...songMeta.value.bases }
+    for (const [slot, p] of layoutOf(change.state))
+      bases[p.setup] ??= Array.from(change.records.get(slot) ?? recordAt(slot))
+    songMeta.value = { ...songMeta.value, bases }
     const songChange = change.state === before ? undefined : { before, after: change.state }
     pushCommand(label, patches, undefined, songChange, change.moved)
     applyArranged(undoStack.value.at(-1)!, 'after', change.moved)

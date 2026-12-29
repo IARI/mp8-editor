@@ -23,9 +23,12 @@ the setups over USB-MIDI, visualizes them and edits them live.
 - **Playable:** click the keys to play the MP8 with its current setup (lower on a key is louder,
   slide to glide).
 - **Arranging setups:** drag a slot onto another to swap them, with Shift to duplicate it, with Ctrl
-  to choose where the pedal goes. The grid shows the result before you drop. Pedal targets follow a
-  setup to its new slot, and songs move as a whole. Without dragging: arrow keys, then M, C or P on
-  a slot, or the buttons below the grid.
+  to choose where its pedal goes. A label says what a drop will do. Pedals that led to a moved setup
+  follow it. This also works with pedal songs: a setup dropped on a part takes its place, a copy on a
+  part replaces only that part, and Ctrl from a part adds the target as the next one (from the last
+  part to the first: start over). Dragged onto a spare factory template, a song moves as a whole. A
+  slot marked 🔗 always holds the same setup as a part of a song and can be overwritten freely.
+  Without dragging: arrow keys, then M, C or P on a slot, and Enter to drop.
 - **Following each other:** the setup you open here also opens on the MP8, and the other way round
   (two arrows next to _Live_). Following the MP8 needs V2.15 Editor 6 or later. Opening a setup on
   the MP8 drops changes made on its panel that are not stored.
