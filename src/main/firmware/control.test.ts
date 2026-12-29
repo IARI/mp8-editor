@@ -103,13 +103,15 @@ test('tells apart what the MP8 is doing', async () => {
     mode: 'running',
     version: 'V2.15 Editor 5',
     automatic: true,
-    remote: true
+    remote: true,
+    reports: false
   })
   assert.deepEqual(await control(new Piano('running', '     V2.15Z     ', 0)).identify(), {
     mode: 'running',
     version: 'V2.15Z',
     automatic: false,
-    remote: false
+    remote: false,
+    reports: false
   })
   assert.equal((await control(new Piano('updater')).identify()).mode, 'updater')
   assert.equal((await control(new Piano(null)).identify()).mode, 'silent')

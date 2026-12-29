@@ -1,5 +1,12 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
-import type { FirmwareStatus, MidiStatus, Mp8Api, ReceivedDump, SendProgress } from '../shared/api'
+import type {
+  FirmwareStatus,
+  MidiStatus,
+  Mp8Api,
+  Mp8Panel,
+  ReceivedDump,
+  SendProgress
+} from '../shared/api'
 
 function subscribe<T>(channel: string, cb: (payload: T) => void): () => void {
   const listener = (_e: IpcRendererEvent, payload: T): void => cb(payload)
@@ -16,6 +23,8 @@ const api: Mp8Api = {
     remote: (action) => ipcRenderer.invoke('midi:remote', action),
     readSetups: (slots) => ipcRenderer.invoke('midi:readSetups', slots),
     requestDump: (kind) => ipcRenderer.invoke('midi:requestDump', kind),
+    onPanel: (cb) => subscribe<Mp8Panel>('midi:panel', cb),
+    playNote: (note, velocity) => ipcRenderer.invoke('midi:playNote', note, velocity),
     onStatus: (cb) => subscribe<MidiStatus>('midi:status', cb),
     onDump: (cb) => subscribe<ReceivedDump>('midi:dump', cb),
     onProgress: (cb) => subscribe<SendProgress>('midi:progress', cb),

@@ -62,7 +62,8 @@ export class Mp8Control {
         mode: 'running',
         version: /^V\d[ -~]*$/.test(text) ? text : null,
         automatic: level >= 1,
-        remote: level >= 2
+        remote: level >= 2,
+        reports: level >= 3
       }
     } catch {
       return null
@@ -207,4 +208,10 @@ export class Mp8Control {
   }
 }
 
-const SILENT: Mp8Firmware = { mode: 'silent', version: null, automatic: false, remote: false }
+const SILENT: Mp8Firmware = {
+  mode: 'silent',
+  version: null,
+  automatic: false,
+  remote: false,
+  reports: false
+}

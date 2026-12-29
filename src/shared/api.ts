@@ -121,6 +121,8 @@ export interface Mp8Firmware {
   automatic: boolean
   /** It stores single setups, and the PC can choose setups and press the foot switch. */
   remote: boolean
+  /** It reports setup changes made on its panel or with the pedal (see midi.onPanel). */
+  reports: boolean
 }
 
 /** What the MP8 is playing. */
@@ -200,6 +202,13 @@ export interface Mp8Api {
     requestDump(kind: 'current' | 'all'): Promise<LibraryEntry>
     /** Operates the MP8 from here (editor firmware, Editor 5 or later). Returns what it plays then. */
     remote(action: RemoteAction): Promise<Mp8Panel>
+    /**
+     * The MP8 now plays another setup, or went to or from SOUND mode: by its buttons, the pedal or
+     * a remote action. Only from firmware with `reports` (Editor 6 or later).
+     */
+    onPanel(cb: (p: Mp8Panel) => void): () => void
+    /** Plays a note on the MP8 with whatever it is set to. Velocity 0 ends the note. */
+    playNote(note: number, velocity: number): Promise<void>
     onStatus(cb: (s: MidiStatus) => void): () => void
     onDump(cb: (d: ReceivedDump) => void): () => void
     onProgress(cb: (p: SendProgress) => void): () => void

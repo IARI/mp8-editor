@@ -111,6 +111,10 @@ function registerIpc(): void {
     return { file: entry.file, ms: Date.now() - startedAt, single }
   })
   ipcMain.handle('midi:remote', (_e, action: RemoteAction) => firmware.remote(action))
+  ipcMain.handle('midi:playNote', (_e, note: number, velocity: number) =>
+    firmware.playNote(note, velocity)
+  )
+  firmware.on('panel', (p) => broadcast('midi:panel', p))
   ipcMain.handle('midi:readSetups', (_e, slots: number[]) => reader.readSetups(slots))
   ipcMain.handle('midi:requestDump', async (_e, kind: 'current' | 'all') =>
     receiveDump(await reader.readDump(kind))

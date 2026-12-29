@@ -39,7 +39,13 @@ import { readFromZip } from './zip'
 
 /** Kawai's own download. The firmware is copyrighted, so the editor doesn't ship it. */
 const KAWAI_ZIP = 'https://www2.kawai.co.jp/download_demo/product/ep/system/mp8/MP8_V215.zip'
-const SILENT: Mp8Firmware = { mode: 'silent', version: null, automatic: false, remote: false }
+const SILENT: Mp8Firmware = {
+  mode: 'silent',
+  version: null,
+  automatic: false,
+  remote: false,
+  reports: false
+}
 /** Up to this many setups are faster one by one than all 256 at once. */
 const MAX_SINGLE = 6
 const POLL_MS = 500
@@ -85,7 +91,10 @@ const alive = (pid: number): boolean => {
 }
 
 /** Builds firmware files from Kawai's original and runs the flasher process. */
-export class FirmwareService extends EventEmitter<{ status: [FirmwareStatus] }> {
+export class FirmwareService extends EventEmitter<{
+  status: [FirmwareStatus]
+  panel: [Mp8Panel]
+}> {
   private readonly originalFile: string
   private readonly jobFile: string
   private readonly ready = new Map<FirmwareId, Firmware>()
@@ -229,6 +238,13 @@ export class FirmwareService extends EventEmitter<{ status: [FirmwareStatus] }> 
     if (setups.length > MAX_SINGLE || !(await this.control.running())?.remote) return false
     await this.exclusive(() => this.control.storeSetups(setups))
     return true
+  }
+
+  /** Velocity 0 ends the note. */
+  async playNote(note: number, velocity: number): Promise<void> {
+    if (![note, velocity].every((v) => Number.isInteger(v) && v >= 0 && v <= 127))
+      throw new Error('Not a note')
+    await this.midi.sendRaw(Uint8Array.of(0x90, note, velocity))
   }
 
   remote(action: RemoteAction): Promise<Mp8Panel> {
