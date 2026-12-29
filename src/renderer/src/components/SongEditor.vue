@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { slotLabel } from '@shared/mp8/sysex'
 import { chainOf, partName, type Song } from '@shared/mp8/songs'
+import { useFollow } from '../stores/follow'
 import { useSession } from '../stores/session'
 import { useSongs } from '../stores/songs'
 import { useUi } from '../stores/ui'
@@ -10,6 +11,7 @@ import RemoteControl from './RemoteControl.vue'
 /** A song: its parts in playing order, and where they sit on the MP8. */
 const props = defineProps<{ song: Song }>()
 const session = useSession()
+const follow = useFollow()
 const songs = useSongs()
 const ui = useUi()
 
@@ -40,8 +42,16 @@ watch(
 )
 function select(i: number): void {
   selected.value = i
-  if (props.song.start !== null) session.openSlot(props.song.start + i)
+  if (props.song.start !== null) follow.openSlot(props.song.start + i)
 }
+// The pedal steps through the parts on the MP8.
+watch(
+  () => session.openedSlot,
+  (slot) => {
+    const i = (slot ?? -1) - (props.song.start ?? 256)
+    if (i >= 0 && i < props.song.steps.length) selected.value = i
+  }
+)
 
 function addOther(): void {
   ui.pickSetup = (slot) => {

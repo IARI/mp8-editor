@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useMidiStatus } from '../queries'
 import { useFirmware } from '../stores/firmware'
+import FollowToggles from './FollowToggles.vue'
 import { useSession } from '../stores/session'
 import { useTransfer } from '../stores/transfer'
 import { useUi } from '../stores/ui'
@@ -142,7 +143,11 @@ watch(flash, (f) => {
       >
         Receive…
       </button>
-      <label class="toggle" title="Send every change to the MP8's edit buffer while you edit">
+      <FollowToggles />
+      <label
+        class="toggle"
+        title="Send every change to the MP8's edit buffer while you edit. Opening a setup is up to the arrows between Editor and MP8."
+      >
         <input v-model="session.live" type="checkbox" />
         <span>Live</span>
       </label>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, onUnmounted, reactive, ref } from 'vue'
 import { useElementSize } from '@vueuse/core'
 import {
   GLOBAL_SECTION,
@@ -9,6 +9,7 @@ import {
   noteName,
   type SectionDef
 } from '@shared/mp8/layout'
+import { useNotes } from '../stores/notes'
 import { useSession } from '../stores/session'
 import { useUi } from '../stores/ui'
 import { zoneColor } from '../zoneColors'
@@ -20,6 +21,7 @@ import { zoneColor } from '../zoneColors'
  */
 const session = useSession()
 const ui = useUi()
+const notes = useNotes()
 
 const LOW = 21
 const HIGH = 108
@@ -162,6 +164,7 @@ function onBarDown(e: PointerEvent, zone: number, s: SectionDef, x: number, w: n
 function onMove(e: PointerEvent): void {
   const p = svgPoint(e)
   hoverNote.value = p.y < KEYS_H ? noteAt(p.x, p.y) : null
+  if (playingWith === e.pointerId) playAt(p)
   if (!drag) return
   const n = noteAt(p.x)
   let lo = drag.lo
@@ -191,16 +194,57 @@ function onMove(e: PointerEvent): void {
 }
 
 function onUp(): void {
+  stopPlaying()
   drag = null
   dragging.value = null
 }
 
 function onKeyClick(e: PointerEvent): void {
   const p = svgPoint(e)
-  if (p.y > KEYS_H) return
-  const n = noteAt(p.x, p.y)
-  if (ui.noteTarget) ui.noteTarget.set(n)
+  if (e.button !== 0 || p.y > KEYS_H) return
+  if (ui.noteTarget) return ui.noteTarget.set(noteAt(p.x, p.y))
+  if (notes.why) return
+  playingWith = e.pointerId
+  ;(e.currentTarget as Element).closest('svg')!.setPointerCapture(e.pointerId)
+  playAt(p)
 }
+
+// ------------------------------------------------------------ playing the MP8
+
+/** The pointer that plays; it glides over the keys while its button is down. */
+let playingWith: number | null = null
+const SOFT = 25
+
+/** Softer at the back of a key, louder at the front, as the lever is longer there. */
+function playAt({ x, y }: { x: number; y: number }): void {
+  if (y < 0 || y >= KEYS_H || x < LABEL_W || x > LABEL_W + whiteCount * whiteW.value)
+    return void notes.release()
+  const note = noteAt(x, y)
+  const depth = y / (isBlackKey(note) ? BLACK_H : KEYS_H)
+  notes.press(note, Math.round(SOFT + Math.min(1, depth) * (127 - SOFT)))
+}
+function stopPlaying(): void {
+  playingWith = null
+  void notes.release()
+}
+onUnmounted(stopPlaying)
+
+const keyState = (k: number): Record<string, boolean> => ({
+  hover: hoverNote.value === k,
+  playing: ui.playing.has(k),
+  pressed: notes.sounding?.note === k
+})
+const playHint = computed(() =>
+  ui.noteTarget
+    ? 'Click a key to set the note'
+    : notes.why
+      ? {
+          'not connected': 'Connect the MP8 to play it from here',
+          updating: 'The MP8 is being updated',
+          busy: 'Wait until the transfer with the MP8 is done'
+        }[notes.why]
+      : 'Plays the MP8 with its current setup. Lower on a key is louder; hold and slide to glide'
+)
 
 function selectZone(z: number): void {
   session.setField(GLOBAL_SECTION, field(GLOBAL_SECTION, 'selectedZone'), z - 1)
@@ -231,10 +275,13 @@ const cursor = (e: PointerEvent, x: number, w: number): void => {
       :height="height"
       @pointermove="onMove"
       @pointerup="onUp"
+      @pointercancel="onUp"
+      @lostpointercapture="onUp"
       @pointerleave="hoverNote = null"
     >
       <!-- keys -->
-      <g @pointerdown="onKeyClick">
+      <g :class="{ mute: notes.why && !ui.noteTarget }" @pointerdown="onKeyClick">
+        <title>{{ playHint }}</title>
         <rect
           v-for="k in whites"
           :key="k"
@@ -244,7 +291,7 @@ const cursor = (e: PointerEvent, x: number, w: number): void => {
           :height="KEYS_H"
           rx="2"
           class="white"
-          :class="{ hover: hoverNote === k, playing: ui.playing.has(k) }"
+          :class="keyState(k)"
         />
         <text
           v-for="k in whites.filter((n) => n % 12 === 0)"
@@ -264,13 +311,21 @@ const cursor = (e: PointerEvent, x: number, w: number): void => {
           :height="BLACK_H"
           rx="1.5"
           class="black"
-          :class="{ hover: hoverNote === k, playing: ui.playing.has(k) }"
+          :class="keyState(k)"
         />
       </g>
       <text v-if="hoverNote !== null" :x="4" :y="16" class="hover-note">
         {{ noteName(hoverNote) }}
       </text>
       <text v-if="ui.noteTarget" :x="4" :y="34" class="learn-hint">click / play</text>
+      <text v-else-if="notes.why" :x="4" :y="34" class="play-hint">{{ notes.why }}</text>
+      <text v-else-if="notes.error" :x="4" :y="34" class="play-hint bad">
+        <title>{{ notes.error }}</title>
+        not played
+      </text>
+      <text v-else-if="notes.sounding" :x="4" :y="34" class="play-hint">
+        velocity {{ notes.sounding.velocity }}
+      </text>
 
       <!-- lanes -->
       <g v-for="lane in lanes" :key="lane.z">

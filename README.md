@@ -20,6 +20,15 @@ the setups over USB-MIDI, visualizes them and edits them live.
   `MSB:LSB`, and internal sound picker. Changed values are highlighted against the stored setup.
 - **Interactive keyboard map:** drag the ends or the middle of a zone range; internal and MIDI out
   move together while they match. With a note cell focused, click a key or play the MP8 to set it.
+- **Playable:** click the keys to play the MP8 with its current setup (lower on a key is louder,
+  slide to glide).
+- **Arranging setups:** drag a slot onto another to swap them, with Shift to duplicate it, with Ctrl
+  to choose where the pedal goes. The grid shows the result before you drop. Pedal targets follow a
+  setup to its new slot, and songs move as a whole. Without dragging: arrow keys, then M, C or P on
+  a slot, or the buttons below the grid.
+- **Following each other:** the setup you open here also opens on the MP8, and the other way round
+  (two arrows next to _Live_). Following the MP8 needs V2.15 Editor 6 or later. Opening a setup on
+  the MP8 drops changes made on its panel that are not stored.
 - **Drafts and undo:** every slot keeps its own edits (saved across restarts); Ctrl+Z / Ctrl+Y
   over all edits, including received dumps and merges.
 - **Write to MP8:** stores the changed slots on the instrument. With the MP8 Editor firmware (V2.15

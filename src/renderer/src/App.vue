@@ -16,6 +16,8 @@ import ReceiveDialog from './components/ReceiveDialog.vue'
 import FirmwareDialog from './components/FirmwareDialog.vue'
 import { keys, useLibraryList } from './queries'
 import { useFirmware } from './stores/firmware'
+import { useFollow } from './stores/follow'
+import { useNotes } from './stores/notes'
 import { useSession } from './stores/session'
 import { useSongs } from './stores/songs'
 import { useTransfer } from './stores/transfer'
@@ -27,6 +29,8 @@ const songs = useSongs()
 const transfer = useTransfer()
 const ui = useUi()
 const firmware = useFirmware()
+const follow = useFollow()
+const notes = useNotes()
 const runAgentCommand = useAgentCommands()
 const cache = useQueryCache()
 const { data: library } = useLibraryList()
@@ -65,6 +69,7 @@ const offs: (() => void)[] = []
 onMounted(() => {
   offs.push(
     window.mp8.agent.onRequest(runAgentCommand),
+    follow.bind(),
     window.mp8.midi.onDump(async ({ entry, bytes }) => {
       cache.invalidateQueries({ key: keys.library })
       transfer.received(entry.kind)
@@ -86,11 +91,31 @@ onMounted(() => {
     })
   )
   window.addEventListener('keydown', onKey)
+  window.addEventListener('pointerdown', onPointer, true)
+  window.addEventListener('pointerup', onPointer, true)
+  window.addEventListener('pointercancel', onPointer, true)
+  window.addEventListener('blur', onLeave)
+  window.addEventListener('beforeunload', onLeave)
 })
 onUnmounted(() => {
   offs.forEach((f) => f())
   window.removeEventListener('keydown', onKey)
+  window.removeEventListener('pointerdown', onPointer, true)
+  window.removeEventListener('pointerup', onPointer, true)
+  window.removeEventListener('pointercancel', onPointer, true)
+  window.removeEventListener('blur', onLeave)
+  window.removeEventListener('beforeunload', onLeave)
 })
+
+function onPointer(e: PointerEvent): void {
+  // Released only after the click it makes, which belongs to the setup that is open now.
+  if (e.type === 'pointerdown') ui.pointerDown = true
+  else setTimeout(() => (ui.pointerDown = false))
+}
+function onLeave(): void {
+  ui.pointerDown = false
+  void notes.release()
+}
 
 function isTextField(t: EventTarget | null): boolean {
   const el = t as HTMLElement | null
