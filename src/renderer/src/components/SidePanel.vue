@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { slotLabel, getName } from '@shared/mp8/sysex'
+import { useFollow } from '../stores/follow'
 import { useSession } from '../stores/session'
 import { useUi } from '../stores/ui'
 import { zoneColor } from '../zoneColors'
 
 const session = useSession()
+const follow = useFollow()
 const ui = useUi()
 
 const history = computed(() => [...session.undoStack].reverse().slice(0, 40))
@@ -14,9 +16,9 @@ const ago = (t: number): string => {
   const s = Math.round((Date.now() - t) / 1000)
   return s < 60 ? `${s}s` : s < 3600 ? `${Math.round(s / 60)}m` : `${Math.round(s / 3600)}h`
 }
-function open(key: string): void {
+function open(slot: number): void {
   ui.songId = null
-  session.openDoc(key)
+  follow.openSlot(slot)
 }
 function showByte(o: number): void {
   ui.focusByte = o
@@ -86,7 +88,7 @@ function showByte(o: number): void {
           :key="d.key"
           :class="{ active: d.key === session.currentKey }"
         >
-          <button class="link" @click="open(d.key)">
+          <button class="link" @click="open(d.slot!)">
             <b>{{ slotLabel(d.slot!) }}</b> {{ getName(d.record) }}
           </button>
           <span

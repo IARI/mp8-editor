@@ -39,6 +39,7 @@ import {
   type SongsFile
 } from '@shared/mp8/songs'
 import { PEDAL_OFFSETS, forSlot, pedalTarget, setPedalTarget } from '@shared/mp8/pedal'
+import type { Arrangement } from '@shared/mp8/arrange'
 import type { LibraryEntry } from '@shared/api'
 
 /**
@@ -70,6 +71,8 @@ export interface Command {
   coalesce?: string
   /** Set when the step changed songs; undo and redo restore the whole song state. */
   songs?: { before: SongState; after: SongState }
+  /** Set when setups changed places: old slot to new slot. The open setup stays open. */
+  moved?: Map<number, number>
 }
 
 /** A linked setup that a received dump shows was changed and stored on the MP8 itself. */
@@ -90,6 +93,8 @@ export const useSession = defineStore('session', () => {
   const stored = shallowRef<Uint8Array[] | null>(null)
   const docs = shallowRef(new Map<string, Doc>())
   const currentKey = ref<string | null>(null)
+  /** The slot that was opened. For a linked setup, the document may stand for another copy. */
+  const openedSlot = ref<number | null>(null)
   /** Bumped on every record mutation; computeds over typed arrays read it. */
   const rev = ref(0)
   const undoStack = ref<Command[]>([])
@@ -103,7 +108,7 @@ export const useSession = defineStore('session', () => {
   const sendError = ref<string | null>(null)
   const lastSent = ref<number | null>(null)
   /** What the MP8's edit buffer holds, as far as the app knows. */
-  const buffer = ref<{ key: string; rev: number; via: 'sent' | 'received' } | null>(null)
+  const buffer = ref<{ key: string; rev: number; via: 'sent' | 'received' | 'chosen' } | null>(null)
 
   const writing = ref(false)
 
@@ -280,6 +285,7 @@ export const useSession = defineStore('session', () => {
   function openSlot(index: number): void {
     const slot = canonical(index)
     if (!ensureSlotDoc(slot)) return
+    openedSlot.value = index
     currentKey.value = slotKey(slot)
     touch()
   }
@@ -357,7 +363,8 @@ export const useSession = defineStore('session', () => {
     label: string,
     patches: Patch[],
     coalesce?: string,
-    songChange?: Command['songs']
+    songChange?: Command['songs'],
+    moved?: Command['moved']
   ): void {
     const top = undoStack.value[undoStack.value.length - 1]
     const now = Date.now()
@@ -393,7 +400,8 @@ export const useSession = defineStore('session', () => {
           patches,
           time: now,
           coalesce,
-          songs: songChange && markRaw(songChange)
+          songs: songChange && markRaw(songChange),
+          moved: moved && markRaw(moved)
         }
       ]
     }
@@ -437,6 +445,11 @@ export const useSession = defineStore('session', () => {
   }
 
   function stepTo(cmd: Command, dir: 'before' | 'after'): void {
+    if (cmd.moved) {
+      const back = new Map([...cmd.moved].map(([from, to]) => [to, from]))
+      applyArranged(cmd, dir, dir === 'after' ? cmd.moved : back)
+      return
+    }
     const key = applyPatches(cmd.patches, dir)
     if (cmd.songs) {
       setSongs(cmd.songs[dir])
@@ -595,6 +608,68 @@ export const useSession = defineStore('session', () => {
     songMeta.value = { ...songMeta.value, bases }
     pushCommand(label, patches, undefined, { before, after: plan.state })
     setSongs(plan.state)
+  }
+
+  // ---------------------------------------------------------------- moving setups
+
+  /**
+   * Puts setups into other slots as one undo step (see shared/mp8/arrange.ts). They are the drafts
+   * and stored setups as the editor shows them, so unwritten changes move along.
+   */
+  function arrange(label: string, change: Arrangement): boolean {
+    if (!stored.value || !songsReady.value || writing.value || reading.value) return false
+    const patches: Patch[] = []
+    for (const [slot, record] of change.records) {
+      const doc = ensureSlotDoc(slot)!
+      const offsets = diffOffsets(doc.record, record)
+      if (offsets.length)
+        patches.push({
+          key: doc.key,
+          offsets,
+          before: offsets.map((o) => doc.record[o]),
+          after: offsets.map((o) => record[o])
+        })
+    }
+    if (!patches.length) return false
+    const before = songs.value
+    const songChange = change.state === before ? undefined : { before, after: change.state }
+    pushCommand(label, patches, undefined, songChange, change.moved)
+    applyArranged(undoStack.value.at(-1)!, 'after', change.moved)
+    return true
+  }
+
+  /** The open setup stays open in its new slot, and so does what is known about the MP8's buffer. */
+  function applyArranged(
+    cmd: Command,
+    dir: 'before' | 'after',
+    moved: ReadonlyMap<number, number>
+  ): void {
+    const open = current.value
+    const heard = open && soundOf(open)
+    const inBuffer = buffer.value && docs.value.get(buffer.value.key)
+    const synced = !!inBuffer && buffer.value!.rev === docRev(inBuffer.key)
+    const bufferRecord = inBuffer?.record
+    applyPatches(cmd.patches, dir)
+    if (cmd.songs) songs.value = cmd.songs[dir]
+    const follow = (slot: number): string => {
+      const to = canonical(moved.get(slot) ?? slot)
+      ensureSlotDoc(to)
+      return slotKey(to)
+    }
+    if (inBuffer && inBuffer.slot !== null) {
+      const key = follow(inBuffer.slot)
+      const same = !diffOffsets(bufferRecord!, docs.value.get(key)!.record).length
+      buffer.value = { ...buffer.value!, key, rev: synced && same ? docRev(key) : -1 }
+    }
+    if (open && open.slot !== null) {
+      currentKey.value = follow(open.slot)
+      if (openedSlot.value !== null)
+        openedSlot.value = moved.get(openedSlot.value) ?? openedSlot.value
+    }
+    pruneClean()
+    touch()
+    const now = current.value
+    if (live.value && heard && now && diffOffsets(heard, soundOf(now)).length) sendThrottled()
   }
 
   /** Loaded from songs.json, waiting for the stored setups to arrive. */
@@ -840,13 +915,32 @@ export const useSession = defineStore('session', () => {
 
   // ---------------------------------------------------------------- MP8 edit buffer
 
+  /**
+   * What to send for a document. Copies of a linked setup differ in where the pedal goes, which the
+   * MP8 looks up in its edit buffer, so the part of the song that was opened counts.
+   */
+  function soundOf(doc: Doc): Uint8Array {
+    const slot = openedSlot.value
+    return slot !== null && doc.slot !== null && canonical(slot) === doc.slot
+      ? recordAt(slot)
+      : doc.record
+  }
+
+  /** The MP8 loaded a stored slot. It plays the open setup, but without unwritten changes. */
+  function noteLoaded(slot: number): void {
+    const key = slotKey(canonical(slot))
+    if (!docs.value.has(key)) return
+    buffer.value = { key, rev: pendingSlots.value.has(slot) ? -1 : docRev(key), via: 'chosen' }
+    touch()
+  }
+
   async function sendNow(): Promise<void> {
     const doc = current.value
     if (!doc || writing.value) return
     const key = doc.key
     const at = docRev(key)
     try {
-      await window.mp8.midi.sendCurrent(buildCurrentDump(doc.record, deviceChannel.value))
+      await window.mp8.midi.sendCurrent(buildCurrentDump(soundOf(doc), deviceChannel.value))
       lastSent.value = Date.now()
       sendError.value = null
       buffer.value = { key, rev: at, via: 'sent' }
@@ -1105,7 +1199,10 @@ export const useSession = defineStore('session', () => {
     referenceOf,
     isDirty,
     openSlot,
+    openedSlot,
     openDoc,
+    arrange,
+    noteLoaded,
     loadEntry,
     loadBase,
     onReceived,

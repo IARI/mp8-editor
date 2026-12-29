@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { slotLabel } from '@shared/mp8/sysex'
+import { useFollow } from '../stores/follow'
 import { useSession } from '../stores/session'
 import { useUi } from '../stores/ui'
 
 const session = useSession()
+const follow = useFollow()
 const ui = useUi()
 const q = ref('')
 const active = ref(0)
@@ -43,7 +45,7 @@ function open(i: number): void {
   if (pick) pick(i)
   else {
     ui.songId = null
-    session.openSlot(i)
+    follow.openSlot(i)
   }
   ui.dialog = null
 }

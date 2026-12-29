@@ -29,6 +29,9 @@ export const useUi = defineStore('ui', () => {
   ])
   /** Last note played on the MP8 (for the keyboard map highlight). */
   const playing = ref(new Set<number>())
+  /** A mouse button is down, or a setup is being moved: the MP8 must not switch setups now. */
+  const pointerDown = ref(false)
+  const arranging = ref(false)
   /** Highlighted byte for the raw view (from "unknown byte changed" links). */
   const focusByte = ref<number | null>(null)
 
@@ -43,6 +46,8 @@ export const useUi = defineStore('ui', () => {
     showUndecoded,
     collapsed,
     playing,
+    pointerDown,
+    arranging,
     focusByte
   }
 })

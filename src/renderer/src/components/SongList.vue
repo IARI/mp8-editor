@@ -2,11 +2,13 @@
 import { computed } from 'vue'
 import { slotLabel } from '@shared/mp8/sysex'
 import { chainOf, type Song } from '@shared/mp8/songs'
+import { useFollow } from '../stores/follow'
 import { useSession } from '../stores/session'
 import { useSongs } from '../stores/songs'
 import { useUi } from '../stores/ui'
 
 const session = useSession()
+const follow = useFollow()
 const songs = useSongs()
 const ui = useUi()
 
@@ -20,7 +22,7 @@ function range(s: Song): string {
 function open(s: Song): void {
   songs.clearMessages()
   ui.songId = s.id
-  if (s.start !== null) session.openSlot(s.start)
+  if (s.start !== null) follow.openSlot(s.start)
 }
 /** The open setup becomes the first part; a capture has no slot to start from. */
 function create(): void {
