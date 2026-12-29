@@ -2,9 +2,11 @@
  * The agent interface: every command an agent can run in the editor. The main process validates
  * requests against these schemas; the MCP server and the CLI build their tools and help from them.
  *
- * Node runs this file directly (type stripping) for the CLI, so it must not import other sources.
+ * Node runs this file directly (type stripping) for the CLI, so it may only import sources that
+ * import nothing or name their imports with .ts.
  */
 import { z } from 'zod'
+import { BUTTONS } from './mp8/panel.ts'
 
 /** The running editor listens here. Named pipes only accept requests from the same user. */
 export const pipePath = (name = process.env['MP8_AGENT_PIPE'] || 'mp8-editor'): string =>
@@ -89,15 +91,22 @@ export const COMMANDS = {
   },
   mp8_remote: {
     description:
-      'Operate the MP8 as if standing at it, and see what it plays: slot, name, mode, and whether the pedal changes setups. Good for testing pedal loops. Needs the editor\'s own firmware V2.15 Editor 5 or later (`remote` in mp8_system info); "look" works from V2.15Y on. Anything but look drops unsaved panel edits and is heard at once, so never do it while the user plays.',
+      'Operate the MP8 as if standing at it. Returns what it plays (slot, name, mode, whether the pedal changes setups), its two display lines and its lamps. Good for testing pedal loops and for finding your way through its menus. Needs the editor\'s own firmware: "look" V2.15Y, buttons V2.15 Editor 6, the rest Editor 5 or later. Anything but look can drop unsaved panel edits and is heard at once, so never do it while the user plays.',
     input: z.strictObject({
       action: z
-        .enum(['look', 'choose', 'pedal', 'pedal_hold'])
+        .enum(['look', 'choose', 'pedal', 'pedal_hold', 'button'])
         .describe(
-          'choose: go to a stored setup. pedal: press the foot switch (it does whatever SYSTEM > Foot SW says). pedal_hold: hold it for 1.3 s, which goes back one part with Foot SW on Setup+'
+          'choose: go to a stored setup. pedal: press the foot switch (it does whatever SYSTEM > Foot SW says). pedal_hold: hold it for 1.3 s, which goes back one part with Foot SW on Setup+. button: press a button of the panel. STORE asks first and a second press stores permanently, and the SYSTEM menu changes settings: only when the user asked for that. Prefer mp8_write and choose where they do the job'
         ),
       slot: slot.optional().describe('For choose'),
-      times: z.number().int().min(1).max(20).default(1).describe('For pedal and pedal_hold')
+      button: z
+        .enum(Object.keys(BUTTONS) as [string, ...string[]])
+        .optional()
+        .describe(
+          'For button. upper_n and lower_n are the two rows of select buttons: 6-8-A is upper_6, lower_8, a. menu_up / menu_down turn the pages of a menu'
+        ),
+      holdMs: z.number().int().min(50).max(5000).optional().describe('For button, default 120'),
+      times: z.number().int().min(1).max(20).default(1).describe('For pedal, pedal_hold and button')
     }),
     main: true
   },

@@ -1,5 +1,6 @@
 /** Requests that the MP8 answers when it runs our `pc-requests` firmware change. */
 import { SETTINGS_SIZE } from '../../shared/mp8/memory.ts'
+import { BUTTONS } from '../../shared/mp8/panel.ts'
 import { RECORD_SIZE, SETUP_COUNT } from '../../shared/mp8/sysex.ts'
 import { checksum, pack7, unpack7 } from './codec.ts'
 
@@ -71,3 +72,16 @@ export const chooseRequest = (slot: number): number[] => [
 
 /** The foot switch goes down or up. */
 export const pedalRequest = (down: boolean): number[] => [...HEADER, 0x06, 0x01, down ? 1 : 0, 0xf7]
+
+/** A button on the panel goes down or up; codes in shared/mp8/panel.ts. */
+export function buttonRequest(code: number, down: boolean): number[] {
+  if (!Object.values(BUTTONS).includes(code)) throw new Error('The MP8 has no such button')
+  return [...HEADER, 0x06, 0x02, code, down ? 1 : 0, 0xf7]
+}
+
+/** From now on, the MP8 tells when it goes to another setup. Off again after every start. */
+export const REPORTS_ON = [...HEADER, 0x07, 0x01, 0xf7]
+
+/** True for the message it sends then. Read the panel to see what it plays. */
+export const isReport = (m: Uint8Array): boolean =>
+  m.length === 10 && [...HEADER, 0x12].every((b, i) => m[i] === b)

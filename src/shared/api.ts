@@ -136,12 +136,23 @@ export interface Mp8Panel {
   pedalSteps: boolean
 }
 
+/** What can be seen on the MP8. */
+export interface Mp8Screen {
+  /** 16 characters each. */
+  display: [string, string]
+  /** Lamps that are on, and those that blink. */
+  lit: string[]
+  blinking: string[]
+}
+
 export type RemoteAction =
   | { do: 'look' }
   /** Goes to a stored setup, like the buttons on the panel. */
   | { do: 'choose'; slot: number }
   /** `hold` goes back one part. */
   | { do: 'pedal'; press: 'tap' | 'hold' }
+  /** Presses a button of the panel (names in shared/mp8/panel.ts); from Editor 6 on. */
+  | { do: 'button'; button: string; holdMs?: number }
 
 /** System settings read from the MP8. */
 export interface SettingsBackup {

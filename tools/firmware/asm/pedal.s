@@ -2,11 +2,7 @@
  *
  * Kawai's pedal handler (0xFBE67E) steps to the next setup on every press. This changes it:
  *
- * - Any target. The setup being played (the edit buffer) can name the slot that comes next in two
- *   bytes that Kawai doesn't use (127 in every factory setup):
- *     byte 78   target slot / 128 (0 or 1); anything else: no target, the next slot as before
- *     byte 79   target slot % 128
- *   Slots count from 0 (1-1-A) to 255 (8-8-D).
+ * - Any target: the setup being played can name the slot that comes next, see display.s.
  * - Double presses. A press counts only GUARD ms after the last one that counted, and BOUNCE ms
  *   after the pedal came up.
  * - Holding it goes back. A press changes the setup at once, as nobody knows yet how long it will
@@ -20,7 +16,7 @@
         .equ    HOLD,     1000
         .equ    STEPS,    16
 
-        .equ    TARGET,   0xe155d4      /* edit buffer 0xE15586 + 78 */
+        .equ    NEXT,     0xfee500      /* display.s: r4 = the slot that comes next */
         .equ    CURRENT,  0xe15842      /* bank, number, variation: one byte each, from 0 */
         .equ    PEDAL,    0xe159ed      /* the foot switch itself: 0 or 127 */
         .equ    MODE,     0xe159fc      /* 1: SETUP, 0: SOUND */
@@ -31,7 +27,7 @@
         .equ    REDRAW,   0xfb7e46
         .equ    IGNORE,   0xfbe6f0      /* the end of the pedal handler */
         .equ    TIMER,    0xfd0f3e      /* what the hooked calls did before */
-        .equ    IN_LOOP,  0xfe3868
+        .equ    IN_LOOP,  0xfee300      /* report.s, which goes on to what was there */
 
         /* Variables (see the end) */
         .equ    TIME,     0xfedf60      /* ms since the start */
@@ -111,22 +107,9 @@ step:   stm1    (r8,r9)
         ldi:32  #ARMED,r12
         ldi:8   #1,r0
         stb     r0,@r12
-        ldi:32  #TARGET,r12
-        ldub    @r12,r0
-        cmp     #1,r0
-        bhi     3f
-        add     #1,r12
-        ldub    @r12,r4
-        ldi:8   #0x7f,r2
-        cmp     r2,r4
-        bhi     3f
-        lsl     #7,r0
-        or      r0,r4
-        bra     4f
-3:      mov     r8,r4
-        add     #1,r4
-        extub   r4
-4:      ldi:32  #EXPECT,r12
+        ldi:32  #NEXT,r12               /* the slot that comes next */
+        call    @r12
+        ldi:32  #EXPECT,r12
         stb     r4,@r12
         call    goto
         ld      @r15+,rp

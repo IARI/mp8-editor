@@ -100,8 +100,8 @@ test.skipIf(!have)('reads what the version screen will show', () => {
   // All our changes fit together and the file passes the checks.
   const own = fw.verify(fw.rebuild(original, fw.applyPatches(image, PATCHES)))
   assert.deepEqual(fw.readDisplay(own), {
-    lines: ['   KAWAI  MP8   ', ' V2.15 Editor 5 '],
-    otherVersion: 'V1.15 E5',
+    lines: ['   KAWAI  MP8   ', ' V2.15 Editor 6 '],
+    otherVersion: 'V1.15 E6',
     sameAsKawai: false
   })
   image[0xfb7cc4 - fw.RUN_BASE] = 0 // other code there: don't guess

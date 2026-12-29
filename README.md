@@ -110,6 +110,12 @@ listed in [`patches.ts`](src/main/firmware/patches.ts). The result is the "MP8 E
   later), keeps them in `Documents/MP8 Editor/firmware/settings-*.bin`, and puts them into the
   firmware it sends. It can also store them on their own
   ([`settings.s`](tools/firmware/asm/settings.s)).
+- **Next setup on the display:** with Foot SW on Setup+, the second line of the main page shows where
+  the pedal goes next, e.g. `>2 Afrika Solo` ([`display.s`](tools/firmware/asm/display.s), from
+  V2.15 Editor 6 on).
+- **Reports:** the MP8 can tell when it goes to another setup
+  ([`report.s`](tools/firmware/asm/report.s), from V2.15 Editor 6 on). It only does so once the editor
+  asks for it.
 - **Foot switch, storing and remote control:** [`pedal.s`](tools/firmware/asm/pedal.s),
   [`store.s`](tools/firmware/asm/store.s) (does what the STORE button does) and
   [`remote.s`](tools/firmware/asm/remote.s) explain what the editor's firmware adds there.
@@ -138,8 +144,8 @@ The MCP server offers the same commands as tools. Command: `node`, argument: the
 - `buffer_send` only changes the setup being played. `mp8_write` stores setups permanently.
 - `firmware_flash` replaces the MP8's firmware: by itself if the MP8 runs V2.15 Editor 4 or later, else the
   user has to put it into update mode first. `mp8_system` tells which, restarts the MP8, and saves
-  and restores its system settings. `mp8_remote` chooses setups on it, presses the foot switch and
-  tells what it plays, e.g. to test a pedal loop.
+  and restores its system settings. `mp8_remote` chooses setups on it, presses its buttons and the
+  foot switch, and tells what it plays and what its display and lamps show.
 - For tests, `MP8_DATA_DIR=<dir>` and `MP8_AGENT_PIPE=<name>` run a second, separate instance.
 
 ## License

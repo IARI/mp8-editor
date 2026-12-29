@@ -1,20 +1,24 @@
 /** Finds out what the MP8 is doing, restarts it, stores settings and setups, and operates it. */
-import type { Mp8Firmware, Mp8Panel, RemoteAction } from '../../shared/api'
+import type { Mp8Firmware, Mp8Panel, Mp8Screen, RemoteAction } from '../../shared/api'
 import {
   CURRENT_SLOT,
   EDIT_BUFFER,
   FEATURES,
   FOOT_SWITCH,
+  MIDI_CHANNEL,
   PANEL_MODE,
   SETTINGS,
   SETTINGS_SIZE,
   VERSION
 } from '../../shared/mp8/memory'
+import { BUTTONS, DISPLAY, LAMPS, LAMPS_SIZE, readDisplay, readLamps } from '../../shared/mp8/panel'
 import { NAME_LENGTH, NAME_OFFSET, slotLabel } from '../../shared/mp8/sysex'
 import type { MemoryReader, ReaderPort } from '../memoryReader'
 import { parseAnswer } from './answers'
 import { FINISH, QUERY, realClock, type Clock } from './player'
 import {
+  REPORTS_ON,
+  buttonRequest,
   chooseRequest,
   pedalRequest,
   restartRequest,
@@ -135,6 +139,23 @@ export class Mp8Control {
     })
   }
 
+  /** The MP8 plays notes on this channel like its own keys. 0 = channel 1. */
+  async channel(): Promise<number> {
+    return (await this.reader.read(MIDI_CHANNEL, 1))[0] & 0x0f
+  }
+
+  /** Asks the MP8 to tell when it goes to another setup. Only with `reports`. */
+  async startReports(): Promise<void> {
+    await this.midi.sendRaw(Uint8Array.from(REPORTS_ON))
+  }
+
+  /** Its display and lamps. */
+  async screen(): Promise<Mp8Screen> {
+    const display = readDisplay(await this.reader.read(DISPLAY, 32))
+    const { on, blinking } = readLamps(await this.reader.read(LAMPS, LAMPS_SIZE))
+    return { display, lit: on, blinking }
+  }
+
   /** What the MP8 plays now. */
   async panel(): Promise<Mp8Panel> {
     const [bank, number, variation] = await this.reader.read(CURRENT_SLOT, 3)
@@ -152,22 +173,37 @@ export class Mp8Control {
   /** Does what a person would do on the MP8, then looks what it plays. */
   async remote(action: RemoteAction): Promise<Mp8Panel> {
     if (action.do !== 'look') {
-      if (!(await this.running())?.remote)
-        throw new Error('This needs the MP8 Editor firmware, Editor 5 or later')
+      const mp8 = await this.running()
+      const [able, since] = action.do === 'button' ? [mp8?.reports, 6] : [mp8?.remote, 5]
+      if (!able) throw new Error(`This needs the MP8 Editor firmware, Editor ${since} or later`)
       if (this.midi.isBusy() || this.reader.isBusy())
         throw new Error('Another transfer is still running')
     }
     if (action.do === 'choose') await this.midi.sendRaw(Uint8Array.from(chooseRequest(action.slot)))
     if (action.do === 'pedal') {
-      await this.midi.sendRaw(Uint8Array.from(pedalRequest(true)))
-      try {
-        await this.clock.sleep(action.press === 'hold' ? HOLD_MS : TAP_MS)
-      } finally {
-        await this.midi.sendRaw(Uint8Array.from(pedalRequest(false)))
-      }
+      await this.press(pedalRequest, action.press === 'hold' ? HOLD_MS : TAP_MS)
       await this.clock.sleep(BETWEEN_PRESSES_MS)
     }
+    if (action.do === 'button') {
+      const code = BUTTONS[action.button]
+      if (code === undefined) throw new Error(`The MP8 has no button "${action.button}"`)
+      await this.press((down) => buttonRequest(code, down), action.holdMs ?? TAP_MS)
+      // The display follows a moment later.
+      await this.clock.sleep(150)
+    }
     return this.panel()
+  }
+
+  /** Never leaves it down. */
+  private async press(request: (down: boolean) => number[], ms: number): Promise<void> {
+    const down = Uint8Array.from(request(true))
+    const up = Uint8Array.from(request(false))
+    await this.midi.sendRaw(down)
+    try {
+      await this.clock.sleep(ms)
+    } finally {
+      await this.midi.sendRaw(up)
+    }
   }
 
   /** Asks again and again; `reopen` opens the ports anew in between, as a restart can leave dead ones. */

@@ -9,7 +9,7 @@ import {
   type AgentReply,
   type CommandInput
 } from '../shared/agent'
-import type { Mp8Panel } from '../shared/api'
+import type { Mp8Panel, RemoteAction } from '../shared/api'
 import { parseHex, parseSlot } from '../shared/mp8/edit'
 import { checkRawMessage } from '../shared/mp8/raw'
 import { slotLabel } from '../shared/mp8/sysex'
@@ -131,17 +131,25 @@ export function startAgentServer(deps: Deps): void {
         settings: settings.map((s) => ({ file: s.file, time: new Date(s.time).toISOString() }))
       }
     },
-    async mp8_remote({ action, slot, times }: CommandInput<'mp8_remote'>) {
-      const show = ({ slot, ...rest }: Mp8Panel): object => ({ slot: slotLabel(slot), ...rest })
+    async mp8_remote(input: CommandInput<'mp8_remote'>) {
+      const { action, slot, button, holdMs, times } = input
+      const show = async ({ slot, ...rest }: Mp8Panel): Promise<object> => ({
+        slot: slotLabel(slot),
+        ...rest,
+        ...(await deps.firmware.screen())
+      })
       if (action === 'look') return show(await deps.firmware.remote({ do: 'look' }))
       if (action === 'choose') {
         if (slot === undefined) throw new Error('Name the `slot`, e.g. "6-8-C"')
         return show(await deps.firmware.remote({ do: 'choose', slot: parseSlot(slot) }))
       }
-      const press = action === 'pedal' ? 'tap' : 'hold'
+      if (action === 'button' && !button) throw new Error('Name the `button`')
+      const step: RemoteAction =
+        action === 'button'
+          ? { do: 'button', button: button!, holdMs }
+          : { do: 'pedal', press: action === 'pedal' ? 'tap' : 'hold' }
       const steps: object[] = []
-      for (let i = 0; i < times; i++)
-        steps.push(show(await deps.firmware.remote({ do: 'pedal', press })))
+      for (let i = 0; i < times; i++) steps.push(await show(await deps.firmware.remote(step)))
       return { steps }
     },
     midi_select: ({ input, output }: CommandInput<'midi_select'>) =>

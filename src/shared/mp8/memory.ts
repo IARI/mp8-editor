@@ -27,5 +27,6 @@ export const FOOT_SWITCH = 0xe1585e
 /**
  * "MP8E", then what the editor's own firmware can do (patches.ts). 1: restart, store settings.
  * 2: also store single setups, choose setups, foot switch by remote control.
+ * 3: also buttons by remote control, reports of setup changes, next setup on the display.
  */
 export const FEATURES = 0xfed7f0

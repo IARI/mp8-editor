@@ -14,6 +14,7 @@ import type {
   FlashOptions,
   Mp8Firmware,
   Mp8Panel,
+  Mp8Screen,
   RemoteAction,
   SettingsBackup
 } from '../../shared/api'
@@ -32,6 +33,7 @@ import {
   withSettings
 } from './codec'
 import { Mp8Control } from './control'
+import { isReport } from './requests'
 import { SETTINGS, SETTINGS_SIZE } from '../../shared/mp8/memory'
 import type { FlasherArgs } from './flasher'
 import { PATCHES } from './patches'
@@ -106,6 +108,9 @@ export class FirmwareService extends EventEmitter<{
   private settings: SettingsBackup[] = []
   /** Something is asking or restarting the MP8. */
   private working = false
+  /** Channel on which the MP8 plays notes like its own keys. */
+  private channel = 0
+  private reports = 0
   private readonly control: Mp8Control
 
   constructor(
@@ -115,6 +120,9 @@ export class FirmwareService extends EventEmitter<{
   ) {
     super()
     this.control = new Mp8Control(midi, reader)
+    midi.on('sysex', (m) => {
+      if (isReport(m)) void this.onReport()
+    })
     this.originalFile = join(dir, 'MP8_PG215.mid')
     this.jobFile = join(dir, 'flash-job.json')
   }
@@ -231,6 +239,30 @@ export class FirmwareService extends EventEmitter<{
     if (!mp8 || this.mp8 || this.isActive()) return
     this.mp8 = mp8
     this.publish()
+    await this.listen()
+  }
+
+  /** Lets the MP8 tell what happens on its panel, if it can. It forgets this when it restarts. */
+  private async listen(): Promise<void> {
+    if (this.mp8?.mode !== 'running') return
+    try {
+      this.channel = await this.control.channel()
+      if (this.mp8.reports) await this.control.startReports()
+    } catch {
+      /* it is gone again; the next look notices */
+    }
+  }
+
+  /** The MP8 said that it went to another setup. */
+  private async onReport(): Promise<void> {
+    const mine = ++this.reports
+    try {
+      const panel = await this.control.panel()
+      // Another report came meanwhile: only the last one counts.
+      if (mine === this.reports) this.emit('panel', panel)
+    } catch {
+      /* it is gone again */
+    }
   }
 
   /** Stores only these setups. Returns false if all 256 have to be sent instead. */
@@ -244,7 +276,11 @@ export class FirmwareService extends EventEmitter<{
   async playNote(note: number, velocity: number): Promise<void> {
     if (![note, velocity].every((v) => Number.isInteger(v) && v >= 0 && v <= 127))
       throw new Error('Not a note')
-    await this.midi.sendRaw(Uint8Array.of(0x90, note, velocity))
+    await this.midi.sendRaw(Uint8Array.of(0x90 | this.channel, note, velocity))
+  }
+
+  screen(): Promise<Mp8Screen> {
+    return this.control.screen()
   }
 
   remote(action: RemoteAction): Promise<Mp8Panel> {
@@ -255,11 +291,16 @@ export class FirmwareService extends EventEmitter<{
     this.mp8 = await this.control.identify()
     if (this.mp8.mode === 'running') await this.saveSettings(await this.control.readSettings())
     this.publish()
+    await this.listen()
     return this.mp8
   }
 
   restart(update: boolean): Promise<Mp8Firmware> {
-    return this.exclusive(async () => (this.mp8 = await this.control.restart(update)))
+    return this.exclusive(async () => {
+      this.mp8 = await this.control.restart(update)
+      await this.listen()
+      return this.mp8
+    })
   }
 
   restoreSettings(file: string): Promise<void> {
@@ -454,6 +495,7 @@ export class FirmwareService extends EventEmitter<{
     if (!current()) return
     if (mp8?.mode !== 'running') return set({ state: 'silent' })
     this.mp8 = mp8
+    await this.listen()
     let settingsKept: boolean | null = null
     if (job.settings) {
       const sent = extract(new Uint8Array(await readFile(join(this.dir, 'sending.mid'))))

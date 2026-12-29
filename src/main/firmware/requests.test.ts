@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict'
 import { test } from 'vitest'
+import { BUTTONS } from '../../shared/mp8/panel'
 import { checkRawMessage } from '../../shared/mp8/raw'
 import { checksum, pack7 } from './codec'
 import {
   READ_SIZE,
+  REPORTS_ON,
+  buttonRequest,
   chooseRequest,
+  isReport,
   pedalRequest,
   readAnswer,
   readRequest,
@@ -84,4 +88,18 @@ test('setup and foot switch requests look as the firmware expects them', () => {
   assert.throws(() =>
     checkRawMessage(Uint8Array.of(0xf0, 0x7d, 0x4d, 0x50, 0x38, 0x05, 0xf7), true)
   )
+})
+
+test('button requests only name buttons that exist', () => {
+  assert.equal(Buffer.from(buttonRequest(0x15, true)).toString('hex'), 'f07d4d503806021501f7')
+  // These hang the MP8.
+  for (const code of [0x24, 0x25, 0x26, 0x27, 0x30])
+    assert.throws(() => buttonRequest(code, true), /no such button/)
+  assert.equal(new Set(Object.values(BUTTONS)).size, 44)
+})
+
+test('recognizes reports', () => {
+  assert.equal(Buffer.from(REPORTS_ON).toString('hex'), 'f07d4d50380701f7')
+  assert.ok(isReport(Uint8Array.from([0xf0, 0x7d, 0x4d, 0x50, 0x38, 0x12, 1, 60, 1, 0xf7])))
+  assert.ok(!isReport(Uint8Array.from([0xf0, 0x7d, 0x4d, 0x50, 0x38, 0x11, 1, 60, 1, 0xf7])))
 })

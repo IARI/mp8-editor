@@ -8,6 +8,7 @@
  *   F0 7D 4D 50 38 04 ...                                            store settings, see settings.s
  *   F0 7D 4D 50 38 05 ...                                            store a setup, see store.s
  *   F0 7D 4D 50 38 06 ...                                            foot switch, see remote.s
+ *   F0 7D 4D 50 38 07 ...                                            reports, see report.s
  *
  * Answer to 01:
  *   F0 7D 4D 50 38 11 <address> <length> <data, 8-in-7 packed> <checksum> F7
@@ -33,6 +34,7 @@
         .equ    SETTINGS, 0xfedc00      /* settings.s */
         .equ    STORE,    0xfee100      /* store.s */
         .equ    REMOTE,   0xfee000      /* remote.s */
+        .equ    REPORTS,  0xfee360      /* report.s */
         .equ    SHOW,     0xfb7e58      /* shows message r4, then redraws the screen */
 
         .text
@@ -88,6 +90,9 @@ request:
         beq     2f
         ldi:32  #REMOTE,r12
         cmp     #6,r0
+        beq     2f
+        ldi:32  #REPORTS,r12
+        cmp     #7,r0
         bne     done
 2:      call    @r12
         bra     done
