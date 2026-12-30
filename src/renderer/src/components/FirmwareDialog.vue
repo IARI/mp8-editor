@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import FirmwareNews from './FirmwareNews.vue'
 import Modal from './Modal.vue'
 import { useMidiStatus } from '../queries'
 import { useFirmware } from '../stores/firmware'
 import { useSession } from '../stores/session'
 import { useUi } from '../stores/ui'
-import type { FirmwareId } from '@shared/api'
+import type { FirmwareId, FirmwareInfo } from '@shared/api'
 
 const firmware = useFirmware()
 const midi = useMidiStatus()
@@ -33,6 +34,8 @@ const ready = computed(
   () => !!choice.value && (!choice.value.needsOriginal || firmware.status.hasOriginal)
 )
 const mp8 = computed(() => firmware.status.mp8)
+const isInstalled = (f: FirmwareInfo): boolean =>
+  !!mp8.value?.version && f.display?.lines[1].trim() === mp8.value.version
 const automatic = computed(() => !!mp8.value?.automatic)
 const settings = computed(() => firmware.status.settings)
 const after = computed(() => firmware.job?.after)
@@ -214,30 +217,32 @@ function finish(): void {
         </button>
       </p>
       <h3>1. Choose the firmware</h3>
-      <label
+      <div
         v-for="f in firmwares"
         :key="f.id"
         class="firmware-choice"
         :class="{ picked: f.id === picked }"
       >
-        <input v-model="picked" type="radio" name="firmware" :value="f.id" />
-        <span>
-          <b>{{ f.title }}</b>
-          <span class="muted small">{{ f.about }}</span>
-          <ul v-if="f.changes.length" class="small">
-            <li v-for="c in f.changes" :key="c.title">
-              <b>{{ c.title }}:</b> <span class="muted">{{ c.about }}</span>
-            </li>
-          </ul>
-        </span>
-        <span
-          v-if="f.display"
-          class="badge"
-          title="The version the MP8 shows when switched on with STORE held"
-        >
-          {{ f.display.lines[1].trim() }}
-        </span>
-      </label>
+        <label>
+          <input v-model="picked" type="radio" name="firmware" :value="f.id" />
+          <span>
+            <b>{{ f.title }}</b>
+            <span class="muted small">{{ f.about }}</span>
+          </span>
+          <span
+            v-if="f.display"
+            class="badge"
+            title="The version the MP8 shows when switched on with STORE held"
+          >
+            {{ isInstalled(f) ? 'Installed · ' : '' }}{{ f.display.lines[1].trim() }}
+          </span>
+        </label>
+        <FirmwareNews
+          v-if="f.changes.length"
+          :changes="f.changes"
+          :version="mp8?.version ?? null"
+        />
+      </div>
       <button class="option firmware-file" :disabled="!!working" @click="choose">
         <b>
           {{ firmwares.some((f) => f.id === 'file') ? 'Use another file…' : 'Use my own file…' }}

@@ -79,7 +79,7 @@ const EDITOR: FirmwareInfo = {
   id: 'editor',
   title: 'MP8 Editor firmware',
   about: 'Kawai 2.15 with the additions made for this editor.',
-  changes: PATCHES.map(({ title, about }) => ({ title, about })),
+  changes: PATCHES.map(({ title, about, since }) => ({ title, about, since })),
   needsOriginal: true,
   display: null
 }

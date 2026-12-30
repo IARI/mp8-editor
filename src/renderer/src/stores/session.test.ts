@@ -121,3 +121,56 @@ function frame(record: Uint8Array): Uint8Array {
   out[out.length - 1] = 0xf7
   return out
 }
+
+describe('trying values from a list', () => {
+  const sound = SECTIONS[0]
+  const f = field(sound, 'cutoff')
+  async function opened(): Promise<ReturnType<typeof useSession>> {
+    const s = useSession()
+    s.live = false
+    await s.loadBase(entry, makeStored())
+    s.openSlot(5)
+    s.setField(sound, f, 40)
+    return s
+  }
+  const value = (s: ReturnType<typeof useSession>): number => s.working![sound.base + f.rel]
+
+  beforeEach(() => {
+    vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => undefined })
+    vi.stubGlobal('window', { mp8: { midi: { sendCurrent: vi.fn(async () => undefined) } } })
+    setActivePinia(createPinia())
+    vi.useFakeTimers()
+    return () => vi.useRealTimers()
+  })
+
+  it('is one undo step of its own, however long it takes', async () => {
+    const s = await opened()
+    s.beginTrial()
+    for (const v of [50, 60, 70]) {
+      s.setField(sound, f, v)
+      vi.advanceTimersByTime(5000)
+    }
+    s.endTrial(true)
+    expect(s.undoStack).toHaveLength(2)
+    s.setField(sound, f, 71)
+    expect(s.undoStack).toHaveLength(3)
+    s.undo()
+    s.undo()
+    expect(value(s)).toBe(40)
+  })
+
+  it('leaves no trace when it is cancelled or ends where it began', async () => {
+    const s = await opened()
+    s.setByte(sound.base + 2, 3)
+    s.undo()
+    for (const keep of [false, true]) {
+      s.beginTrial()
+      s.setField(sound, f, 50)
+      s.setField(sound, f, keep ? 40 : 60)
+      s.endTrial(keep)
+      expect(value(s)).toBe(40)
+      expect(s.undoStack).toHaveLength(1)
+      expect(s.redoStack).toHaveLength(1)
+    }
+  })
+})

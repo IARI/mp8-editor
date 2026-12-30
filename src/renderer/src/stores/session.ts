@@ -373,7 +373,7 @@ export const useSession = defineStore('session', () => {
     if (
       coalesce &&
       top?.coalesce === coalesce &&
-      now - top.time < COALESCE_MS &&
+      (trial !== null || now - top.time < COALESCE_MS) &&
       patches.length === top.patches.length &&
       patches.every((p, i) => p.key === top.patches[i].key)
     ) {
@@ -428,6 +428,32 @@ export const useSession = defineStore('session', () => {
   function restoreDocForKey(key: string): Doc | null {
     const m = /^slot:(\d+)$/.exec(key)
     return m ? ensureSlotDoc(Number(m[1])) : null
+  }
+
+  /**
+   * While the user tries values from a list, all of them become one undo step, however long it
+   * takes. Holds what undo and redo were before.
+   */
+  let trial: { undo: Command[]; redo: Command[] } | null = null
+  function beginTrial(): void {
+    // The first try must not join an earlier step.
+    const top = undoStack.value.at(-1)
+    if (top) top.coalesce = undefined
+    trial = { undo: undoStack.value, redo: redoStack.value }
+  }
+  /** Keeps the value tried last, or goes back to the one from before. */
+  function endTrial(keep: boolean): void {
+    if (!trial) return
+    const { undo: undoBefore, redo: redoBefore } = trial
+    trial = null
+    const step = undoStack.value.at(-1)
+    if (!step?.coalesce || undoStack.value.length === undoBefore.length) return
+    step.coalesce = undefined
+    const same = step.patches.every((p) => p.before.every((b, i) => b === p.after[i]))
+    if (keep && !same) return
+    if (!same) undo()
+    undoStack.value = undoBefore
+    redoStack.value = redoBefore
   }
 
   function undo(): void {
@@ -1239,6 +1265,8 @@ export const useSession = defineStore('session', () => {
     discardDoc,
     undo,
     redo,
+    beginTrial,
+    endTrial,
     setField,
     setMirrored,
     setBytes,

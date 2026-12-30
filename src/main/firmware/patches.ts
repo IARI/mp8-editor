@@ -18,6 +18,8 @@ export interface FirmwarePatch {
   id: string
   title: string
   about: string
+  /** Our release ("Editor 7") that first did all of what `about` says. */
+  since: number
   edits: FirmwareEdit[]
 }
 
@@ -141,6 +143,7 @@ const word = (n: number): Uint8Array => Uint8Array.of(n >>> 24, n >>> 16, n >>> 
 export const PATCHES: FirmwarePatch[] = [
   {
     id: 'version-mark',
+    since: 1,
     title: 'Own version number',
     about:
       'The version screen shows Kawai’s number, then “Editor” and the number of our release, so you can tell which firmware is installed.',
@@ -152,6 +155,7 @@ export const PATCHES: FirmwarePatch[] = [
   },
   {
     id: 'pc-requests',
+    since: 2,
     title: 'Answers requests from the PC',
     about: 'The PC can start a dump and read the MP8’s memory, without pressing anything on it.',
     edits: [
@@ -165,6 +169,7 @@ export const PATCHES: FirmwarePatch[] = [
   },
   {
     id: 'pedal',
+    since: 5,
     title: 'More from the foot switch',
     about:
       'Where it changes setups: the pedal goes to the setup chosen in the editor, or to the next slot without a choice, so setups can form a loop. A second press within 0.3 seconds is ignored. Holding it for a second goes back one part.',
@@ -181,6 +186,7 @@ export const PATCHES: FirmwarePatch[] = [
   },
   {
     id: 'role',
+    since: 7,
     title: 'Each setup decides about the foot switch',
     about:
       'A setup can always lead to another one, or never change with the pedal, whatever SYSTEM > Foot SW says. Without a choice of its own, SYSTEM decides as before.',
@@ -192,12 +198,14 @@ export const PATCHES: FirmwarePatch[] = [
   },
   {
     id: 'store',
+    since: 5,
     title: 'Stores single setups',
     about: 'The editor writes only the setups that you changed, instead of all 256.',
     edits: [{ at: 0xfee100, from: unused(STORE), to: STORE }]
   },
   {
     id: 'play',
+    since: 6,
     title: 'Plays setups that are not stored',
     about:
       'While you edit, the MP8 plays your version in its slot, with its name on the display. The pedal works as if it was stored.',
@@ -205,12 +213,14 @@ export const PATCHES: FirmwarePatch[] = [
   },
   {
     id: 'remote',
+    since: 6,
     title: 'Remote control',
     about: 'The editor can choose a setup on the MP8, press its buttons and the foot switch.',
     edits: [{ at: 0xfee000, from: unused(REMOTE), to: REMOTE }]
   },
   {
     id: 'report',
+    since: 6,
     title: 'Tells which setup is playing',
     about: 'The editor can follow when you choose another setup on the MP8.',
     // pedal.s calls it in the main loop.
@@ -218,6 +228,7 @@ export const PATCHES: FirmwarePatch[] = [
   },
   {
     id: 'display',
+    since: 6,
     title: 'The display shows the next setup',
     about: 'Where the pedal changes setups, the second line shows which one comes next.',
     edits: [
@@ -228,6 +239,7 @@ export const PATCHES: FirmwarePatch[] = [
   },
   {
     id: 'restart',
+    since: 4,
     title: 'Restarts and updates by itself',
     about:
       'The PC can restart the MP8, also into update mode. Later firmware updates need no buttons.',
@@ -239,6 +251,7 @@ export const PATCHES: FirmwarePatch[] = [
   },
   {
     id: 'settings',
+    since: 4,
     title: 'Takes system settings from the PC',
     about: 'The editor can save the settings of the SYSTEM menu and put them back.',
     edits: [{ at: 0xfedc00, from: unused(SETTINGS), to: SETTINGS }]

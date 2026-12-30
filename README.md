@@ -19,7 +19,9 @@ the setups over USB-MIDI, visualizes them and edits them live.
   the chain in the zone header separates them. Whatever is off stays out of sight without moving
   the rest, and folded groups sum up what they hold. The controls suit each value:
   drag/type/arrow-key number cells, centred pan, bend stepper, note cells (`C4`, `f#5`), MIDI channel
-  with clash warning, GM program search plus bank `MSB:LSB`, and internal sound picker. Changed values
+  with clash warning, and lists with search and categories for sounds, GM programs (plus bank
+  `MSB:LSB`) and controllers. In a list, the arrow keys set each value right away, so with _Live_ you
+  hear it on the MP8; Esc goes back. Changed values
   are highlighted against the stored setup.
 - **Interactive keyboard map:** drag the ends or the middle of a zone range; a mirrored zone has
   one bar while INT and MIDI match. With a note cell focused, click a key or play the MP8 to set it.
@@ -112,7 +114,7 @@ Unofficial, at your own risk. The editor downloads Kawai's MP8 2.15 update from 
 copyrighted, so never commit it or a modified copy), checks its hash, and changes only the bytes
 listed in [`patches.ts`](src/main/firmware/patches.ts). The result is the "MP8 Editor firmware".
 
-- **Adding a change:** add an entry to `PATCHES`, and change the version text so the display tells the
+- **Adding a change:** add an entry to `PATCHES` with the release number as `since`, and change the version text so the display tells the
   releases apart. The build stops if the original bytes don't match.
 - **Other firmware files:** accepted if everything around the firmware itself (addresses, order,
   timing) is identical to Kawai's file. `tools/firmware/cli.mts repack` makes such files.

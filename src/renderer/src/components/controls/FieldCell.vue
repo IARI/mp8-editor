@@ -5,6 +5,8 @@ import ScrubCell from './ScrubCell.vue'
 import EnumCell from './EnumCell.vue'
 import NoteCell from './NoteCell.vue'
 import BendStepper from './BendStepper.vue'
+import PickerCell from './PickerCell.vue'
+import { controllerGroups } from '../../instruments'
 
 /** Picks the right control for a layout field. `value`/`refValue` are raw record bytes. */
 const props = withDefaults(
@@ -31,8 +33,10 @@ const kind = computed(() => {
   if (fmt === 'enum' || fmt === 'bool') return 'enum'
   if (fmt === 'note') return 'note'
   if (fmt === 'bend') return 'bend'
+  if (fmt === 'cc') return 'controller'
   return 'scrub'
 })
+const controllers = computed(() => controllerGroups(f.value))
 const options = computed(() => f.value.options ?? ['Off', 'On'])
 const scrubFormat = computed(() => {
   const fmt = f.value.format
@@ -65,6 +69,18 @@ const tip = computed(() => [props.label, f.value.hint].filter(Boolean).join(' â€
     :value="v"
     :ref-value="r"
     :max="f.max"
+    :disabled="disabled"
+    @set="(x) => emit('set', x)"
+  />
+  <PickerCell
+    v-else-if="kind === 'controller'"
+    :value="v"
+    :groups="controllers"
+    :text="display(v)"
+    what="controllers"
+    :label="tip"
+    :stored="r !== null && r !== v ? display(r) : null"
+    :stored-value="r"
     :disabled="disabled"
     @set="(x) => emit('set', x)"
   />

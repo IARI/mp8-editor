@@ -4,12 +4,13 @@ import { onClickOutside } from '@vueuse/core'
 import { EFX_RATE_MEANING, SECTIONS, field, formatValue, type SectionDef } from '@shared/mp8/layout'
 import { positionOf, soundAt, soundLabel } from '@shared/mp8/sounds'
 import { canMirror, partValue, sameParts, sectionOf, type Part } from '@shared/mp8/mirror'
-import ScrubCell from './controls/ScrubCell.vue'
+import PickerCell from './controls/PickerCell.vue'
 import FieldCell from './controls/FieldCell.vue'
 import ChannelCell from './controls/ChannelCell.vue'
 import ProgramCell from './controls/ProgramCell.vue'
 import { useSession } from '../stores/session'
 import { useUi } from '../stores/ui'
+import { SOUND_GROUPS } from '../instruments'
 import { isNeutral, type RowDef } from '../zoneRows'
 
 /**
@@ -120,17 +121,15 @@ function match(p: Part): void {
 
 const at = (p: Part, key: string): number => sec(p).base + field(sec(p), key).rel
 
-// Internal sound: the control works on panel list positions; the record stores bank:number.
+// Internal sound: the list works on panel list positions; the record stores bank:number.
 const soundPos = (r: Uint8Array): number | null =>
   positionOf(r[at('int', 'soundBank')], r[at('int', 'sound')])
-const soundText = (pos: number): string => {
-  const id = soundAt(pos)
-  return soundLabel(id.bank, id.number)
-}
+const soundText = (r: Uint8Array): string =>
+  soundLabel(r[at('int', 'soundBank')], r[at('int', 'sound')])
 function setSound(pos: number): void {
   const id = soundAt(pos)
   session.setBytes(
-    `${sec('int').label} · Sound → ${soundText(pos)}`,
+    `${sec('int').label} · Sound → ${soundLabel(id.bank, id.number)}`,
     { [at('int', 'soundBank')]: id.bank, [at('int', 'sound')]: id.number },
     `${sec('int').id}:sound`
   )
@@ -142,11 +141,15 @@ const program = (r: Uint8Array): { program: number; msb: number; lsb: number } =
   lsb: r[at('ext', 'bankLsb')]
 })
 function setProgram(p: { program: number; msb: number; lsb: number }): void {
-  session.setBytes(`${sec('ext').label} · Program → ${p.program + 1} (${p.msb}:${p.lsb})`, {
-    [at('ext', 'program')]: p.program,
-    [at('ext', 'bankMsb')]: p.msb,
-    [at('ext', 'bankLsb')]: p.lsb
-  })
+  session.setBytes(
+    `${sec('ext').label} · Program → ${p.program + 1} (${p.msb}:${p.lsb})`,
+    {
+      [at('ext', 'program')]: p.program,
+      [at('ext', 'bankMsb')]: p.msb,
+      [at('ext', 'bankLsb')]: p.lsb
+    },
+    `${sec('ext').id}:program`
+  )
 }
 /** Another active MIDI part sends on the same channel. */
 const channelClash = computed(
@@ -183,21 +186,23 @@ const channelClash = computed(
         right: items.length === 2 && part === 'ext'
       }"
     >
-      <ScrubCell
+      <PickerCell
         v-if="keyOf(part) === 'sound'"
-        :value="soundPos(rec) ?? 0"
-        :min="0"
-        :max="255"
-        format="raw"
-        :display="soundText"
-        :ref-value="stored ? soundPos(stored) : null"
+        :value="soundPos(rec)"
+        :groups="SOUND_GROUPS"
+        :text="soundText(rec)"
+        what="sounds"
         :label="label(part)"
+        :stored="changed(part) ? soundText(stored!) : null"
+        :stored-value="stored ? soundPos(stored) : null"
+        audible
         @set="setSound"
       />
       <ProgramCell
         v-else-if="keyOf(part) === 'program'"
         v-bind="program(rec)"
         :ref-value="stored ? program(stored) : null"
+        :label="label(part)"
         @set="setProgram"
       />
       <ChannelCell

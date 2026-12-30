@@ -10,6 +10,7 @@
   --bad: #d9534f;
   --changed: #f2c14e;
   --radius: 8px;
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none' stroke='%238a8f98' stroke-width='1.5'%3E%3Cpath d='M1 1l4 4 4-4'/%3E%3C/svg%3E");
   color-scheme: dark;
   font-family: 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif;
   font-size: 13px;
@@ -1031,14 +1032,12 @@ g:has(> .bar[fill='transparent']) .bar-text {
   appearance: none;
   padding: 0 16px;
   text-align-last: center;
-  background: var(--panel)
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none' stroke='%238a8f98' stroke-width='1.5'%3E%3Cpath d='M1 1l4 4 4-4'/%3E%3C/svg%3E")
-    no-repeat right 6px center;
+  background: var(--panel) var(--chevron) no-repeat right 6px center;
 }
 /* A value that does nothing special has no box until it is used. */
 .matrix
   .neutral:not(:hover, :focus-within)
-  :is(.scrub, .note-cell, .stepper, .enum-select, .enum-toggle) {
+  :is(.scrub, .note-cell, .stepper, .enum-select, .enum-toggle, .picker) {
   border-color: transparent;
   background: none;
   color: var(--muted);
@@ -1106,7 +1105,8 @@ g:has(> .bar[fill='transparent']) .bar-text {
 .note-cell.changed,
 .stepper.changed span,
 .channel-cell.changed select,
-.program-cell.changed input {
+.bank.changed,
+.picker.changed {
   color: var(--changed);
 }
 .scrub-input {
@@ -1178,61 +1178,161 @@ g:has(> .bar[fill='transparent']) .bar-text {
 }
 .program-cell {
   display: grid;
-  grid-template-columns: 1fr 44px;
+  grid-template-columns: minmax(0, 1fr) 44px;
   gap: 3px;
 }
-.program-cell input {
+.bank {
   width: 100%;
   height: 26px;
+  min-width: 0;
+  padding: 2px;
+  text-align: center;
+  font: inherit;
+  font-size: 11px;
   background: var(--panel);
   color: var(--text);
   border: 1px solid var(--line);
   border-radius: 5px;
-  padding: 2px 6px;
-  font: inherit;
-  min-width: 0;
 }
-.program-cell input:focus {
+.bank:focus {
   outline: none;
   border-color: var(--accent);
 }
-.program-cell .bank {
-  text-align: center;
-  font-size: 11px;
-  padding: 2px;
+.instrument {
+  flex: none;
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
-.combo {
-  position: relative;
+.picker {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: 100%;
+  height: 26px;
   min-width: 0;
-}
-.combo-list {
-  position: absolute;
-  z-index: 30;
-  top: 28px;
-  left: 0;
-  width: 240px;
-  max-height: 320px;
-  overflow: auto;
-  margin: 0;
-  padding: 4px;
-  list-style: none;
-  background: var(--panel-2);
+  padding: 0 18px 0 8px;
   border: 1px solid var(--line);
-  border-radius: 6px;
-  box-shadow: 0 10px 30px #000a;
-}
-.combo-list li {
-  padding: 4px 8px;
-  border-radius: 4px;
+  border-radius: 5px;
+  background: var(--panel) var(--chevron) no-repeat right 6px center;
   cursor: pointer;
+}
+.picker > span,
+.picker-item > span:first-of-type {
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
-.combo-list li.active,
-.combo-list li:hover {
-  background: color-mix(in srgb, var(--accent) 20%, transparent);
+.picker[aria-expanded='true'],
+.picker:focus-visible {
+  outline: none;
+  border-color: var(--accent);
 }
-.combo-list li.current {
-  font-weight: 700;
+.picker-pop {
+  position: fixed;
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 14px 40px #000b;
+  overflow: hidden;
+}
+.picker-pop > input {
+  padding: 10px 12px;
+  font: inherit;
+  color: var(--text);
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  outline: none;
+}
+.picker-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+}
+.picker-body.overview {
+  grid-template-columns: 158px minmax(0, 1fr);
+}
+.picker-cats,
+.picker-list {
+  min-height: 0;
+  overflow: auto;
+}
+.picker-cats {
+  padding: 6px;
+  border-right: 1px solid var(--line);
+}
+.picker-cats button,
+.picker-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 4px 8px;
+  text-align: left;
+  background: none;
+  border: 0;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.picker-cats button {
+  justify-content: space-between;
+}
+.picker-cats button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.picker-cats button:hover:enabled,
+.picker-item:hover {
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+}
+.picker-cats button.active,
+.picker-item[aria-selected='true'] {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+.picker-list {
+  position: relative;
+  padding: 0 6px 6px;
+}
+.picker-list > p {
+  padding: 0 8px;
+}
+.picker-title {
+  position: sticky;
+  top: 0;
+  padding: 7px 8px 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--panel-2);
+}
+.picker-item > span:first-of-type {
+  flex: 1;
+}
+.picker-item small {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.picker-stored {
+  font-size: 11px;
+  color: var(--changed);
+}
+.picker-foot {
+  padding: 7px 12px;
+  font-size: 11.5px;
+  color: var(--muted);
+  border-top: 1px solid var(--line);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* ---------------------------------------------------------------- side panel */
@@ -1810,29 +1910,52 @@ g:has(> .bar[fill='transparent']) .bar-text {
 
 /* ---------------------------------------------------------------- firmware */
 .firmware-choice {
-  display: flex;
-  gap: 10px;
-  align-items: start;
-  padding: 10px 12px;
   margin-bottom: 8px;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--panel-2);
-  cursor: pointer;
 }
 .firmware-choice.picked {
   border-color: var(--accent);
 }
-.firmware-choice > span:not(.badge) {
+.firmware-choice > label {
+  display: flex;
+  gap: 10px;
+  align-items: start;
+  padding: 10px 12px;
+  cursor: pointer;
+}
+.firmware-choice > label > span:not(.badge) {
   flex: 1;
   min-width: 0;
   display: grid;
   gap: 2px;
   overflow-wrap: anywhere;
 }
-.firmware-choice ul {
-  margin: 4px 0 0;
-  padding-left: 16px;
+/* However long it gets, the steps below stay in reach. */
+.news {
+  max-height: 240px;
+  overflow: auto;
+  margin: 0 12px 10px 35px;
+}
+.news-release {
+  display: block;
+  width: 100%;
+  padding: 4px 0;
+  text-align: left;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.news-release .muted {
+  margin-left: 4px;
+}
+.news ul {
+  margin: 0 0 6px;
+  padding-left: 30px;
+}
+.news li {
+  margin-bottom: 4px;
 }
 .firmware-file {
   width: 100%;

@@ -62,8 +62,8 @@ export interface FirmwareInfo {
   id: FirmwareId
   title: string
   about: string
-  /** What is different from Kawai's 2.15, where known. */
-  changes: { title: string; about: string }[]
+  /** What is different from Kawai's 2.15, where known, and the release of ours that brought it. */
+  changes: { title: string; about: string; since: number }[]
   /** Built from Kawai's update file, so it can't be sent without that. */
   needsOriginal: boolean
   /** Null if it isn't known (yet). */
