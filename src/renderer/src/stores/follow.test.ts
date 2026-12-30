@@ -159,6 +159,17 @@ describe('the MP8 follows the editor', () => {
     expect(log).toHaveLength(1)
   })
 
+  it('waits for a dialog about a setup, but not for the one about the firmware', async () => {
+    const { session, ui } = await start()
+    ui.dialog = 'write'
+    report(6)
+    await settled()
+    expect(session.currentKey).toBe('slot:0')
+    ui.dialog = 'firmware'
+    await settled()
+    expect(session.currentKey).toBe('slot:6')
+  })
+
   it('live, the pedal also leads to the unwritten version', async () => {
     const { session } = await start()
     session.openSlot(6)

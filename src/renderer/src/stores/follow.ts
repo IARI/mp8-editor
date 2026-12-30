@@ -134,7 +134,13 @@ export const useFollow = defineStore('follow', () => {
 
   /** What must not be disturbed: a drag, a dialog about the open setup, a transfer. */
   const engaged = computed(
-    () => running.value || ui.pointerDown || ui.arranging || !!ui.dialog || session.reading
+    () =>
+      running.value ||
+      ui.pointerDown ||
+      ui.arranging ||
+      // The firmware dialog is not about a setup, and stays open after an update.
+      (!!ui.dialog && ui.dialog !== 'firmware') ||
+      session.reading
   )
 
   function onPanel(p: Mp8Panel): void {
