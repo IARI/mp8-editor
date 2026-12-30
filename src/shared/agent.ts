@@ -96,7 +96,7 @@ export const COMMANDS = {
       action: z
         .enum(['look', 'choose', 'pedal', 'pedal_hold', 'button'])
         .describe(
-          'choose: go to a stored setup. pedal: press the foot switch (it does whatever SYSTEM > Foot SW says). pedal_hold: hold it for 1.3 s, which goes back one part with Foot SW on Setup+. button: press a button of the panel. STORE asks first and a second press stores permanently, and the SYSTEM menu changes settings: only when the user asked for that. Prefer mp8_write and choose where they do the job'
+          'choose: go to a stored setup. pedal: press the foot switch (it does what the setup says, or else SYSTEM > Foot SW). pedal_hold: hold it for 1.3 s, which goes back one part if the pedal just changed the setup. button: press a button of the panel. STORE asks first and a second press stores permanently, and the SYSTEM menu changes settings: only when the user asked for that. Prefer mp8_write and choose where they do the job'
         ),
       slot: slot.optional().describe('For choose'),
       button: z
@@ -186,7 +186,7 @@ export const COMMANDS = {
         .record(z.string(), z.union([z.number(), z.string(), z.boolean()]))
         .optional()
         .describe(
-          'By name from setup_get, raw or readable: { "int1.volume": 90, "ext1.keyLo": "C4", "global.mode2": "MIDI", "int1.sound": "<sound name>", "global.pedalTarget": "6-8-C" }. pedalTarget is where the foot switch goes, "next" for the next slot (MP8 Editor firmware V2.15Z)'
+          'By name from setup_get, raw or readable: { "int1.volume": 90, "ext1.keyLo": "C4", "global.mode2": "MIDI", "int1.sound": "<sound name>", "global.pedalTarget": "6-8-C" }. pedalTarget is what the foot switch does: a slot to go there, "own" to never change the setup (it sends global.footCc or acts as the SW button), "system" for what SYSTEM > Foot SW says (Setup+: the next slot). Before V2.15 Editor 7, "own" does not work and a slot only counts with Setup+'
         ),
       bytes: bytes.optional(),
       name: z.string().min(1).max(14).optional()

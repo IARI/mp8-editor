@@ -12,7 +12,8 @@ import {
   VERSION
 } from '../../shared/mp8/memory'
 import { BUTTONS, DISPLAY, LAMPS, LAMPS_SIZE, readDisplay, readLamps } from '../../shared/mp8/panel'
-import { NAME_LENGTH, NAME_OFFSET, slotLabel } from '../../shared/mp8/sysex'
+import { PEDAL_OFFSETS, pedalRole } from '../../shared/mp8/pedal'
+import { NAME_LENGTH, NAME_OFFSET, RECORD_SIZE, slotLabel } from '../../shared/mp8/sysex'
 import type { MemoryReader, ReaderPort } from '../memoryReader'
 import { parseAnswer } from './answers'
 import { FINISH, QUERY, realClock, type Clock } from './player'
@@ -60,14 +61,14 @@ export class Mp8Control {
     try {
       const text = String.fromCharCode(...(await this.reader.read(VERSION, 16))).trim()
       const features = await this.reader.read(FEATURES, MARK.length + 1)
-      const ours = String.fromCharCode(...features.subarray(0, MARK.length)) === MARK
-      const level = ours ? features[MARK.length] : 0
+      const level = levelOf(features)
       return {
         mode: 'running',
         version: /^V\d[ -~]*$/.test(text) ? text : null,
         automatic: level >= 1,
         remote: level >= 2,
-        reports: level >= 3
+        reports: level >= 3,
+        pedalRoles: level >= 4
       }
     } catch {
       return null
@@ -161,12 +162,18 @@ export class Mp8Control {
     const [bank, number, variation] = await this.reader.read(CURRENT_SLOT, 3)
     const [mode] = await this.reader.read(PANEL_MODE, 1)
     const [foot] = await this.reader.read(FOOT_SWITCH, 1)
+    const own = await this.reader.read(FEATURES, MARK.length + 1)
+    const roles = levelOf(own) >= 4
+    // The two bytes of the setup being played; the rest of the record doesn't matter here.
+    const record = new Uint8Array(RECORD_SIZE)
+    record.set(await this.reader.read(EDIT_BUFFER + PEDAL_OFFSETS[0], 2), PEDAL_OFFSETS[0])
+    const role = roles && mode ? pedalRole(record) : null
     const name = await this.reader.read(EDIT_BUFFER + NAME_OFFSET, NAME_LENGTH)
     return {
       slot: bank * 32 + number * 4 + variation,
       name: String.fromCharCode(...name).trim(),
       mode: mode ? 'setup' : 'sound',
-      pedalSteps: foot === 1
+      pedalSteps: role === null ? foot === 1 : role !== 'own'
     }
   }
 
@@ -244,10 +251,15 @@ export class Mp8Control {
   }
 }
 
+/** What the firmware can do, see FEATURES. 0: not the editor's own. */
+const levelOf = (features: Uint8Array): number =>
+  String.fromCharCode(...features.subarray(0, MARK.length)) === MARK ? features[MARK.length] : 0
+
 const SILENT: Mp8Firmware = {
   mode: 'silent',
   version: null,
   automatic: false,
   remote: false,
-  reports: false
+  reports: false,
+  pedalRoles: false
 }

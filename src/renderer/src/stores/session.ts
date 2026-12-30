@@ -39,7 +39,7 @@ import {
   type SongState,
   type SongsFile
 } from '@shared/mp8/songs'
-import { PEDAL_OFFSETS, forSlot, pedalTarget, setPedalTarget } from '@shared/mp8/pedal'
+import { PEDAL_OFFSETS, forSlot, pedalRole, setPedalRole, type PedalRole } from '@shared/mp8/pedal'
 import type { Arrangement } from '@shared/mp8/arrange'
 import type { LibraryEntry } from '@shared/api'
 
@@ -188,7 +188,7 @@ export const useSession = defineStore('session', () => {
       return forSlot(
         Uint8Array.from(base),
         getName(doc.record),
-        pedalTarget(link.song ? doc.record : stored.value[doc.slot!])
+        pedalRole(link.song ? doc.record : stored.value[doc.slot!])
       )
     if (doc.slot !== null) return stored.value[doc.slot]
     const match = findSlotByName(getName(doc.record))
@@ -342,7 +342,7 @@ export const useSession = defineStore('session', () => {
       const free = slot === doc.slot && !link.song
       return patchDoc(
         copy,
-        forSlot(next, getName(copy.record), pedalTarget(free ? next : copy.record))
+        forSlot(next, getName(copy.record), pedalRole(free ? next : copy.record))
       )
     })
   }
@@ -545,13 +545,18 @@ export const useSession = defineStore('session', () => {
     edit(key, `Name → "${name.trim()}"`, (rec) => writeName(rec, name), `${key}:name`)
   }
 
-  /** Where the pedal goes from a slot. Songs decide that for their own slots. */
-  function setPedal(slot: number, target: number | null): void {
+  /** What the pedal does in a slot. Songs decide that for their own slots. */
+  function setPedal(slot: number, role: PedalRole): void {
     if (layout.value.get(slot)?.song) return
     const doc = ensureSlotDoc(slot)
     if (!doc) return
-    const to = target === null ? 'the next slot' : slotLabel(target)
-    edit(doc.key, `${slotLabel(slot)}: pedal goes to ${to}`, (rec) => setPedalTarget(rec, target))
+    const does =
+      role === null
+        ? 'does what SYSTEM says'
+        : role === 'own'
+          ? 'never changes the setup'
+          : `goes to ${slotLabel(role)}`
+    edit(doc.key, `${slotLabel(slot)}: pedal ${does}`, (rec) => setPedalRole(rec, role))
   }
 
   /** Edits any slot (null: the open setup) as one undo step, without opening it. */
@@ -763,7 +768,7 @@ export const useSession = defineStore('session', () => {
       const want = forSlot(
         Uint8Array.from(records[p.setup]),
         p.name,
-        p.song ? (p.pedal ?? null) : pedalTarget(doc.record)
+        p.song ? (p.pedal ?? null) : pedalRole(doc.record)
       )
       doc.base = now.slice()
       if (diffOffsets(doc.record, want).length) {
@@ -1146,8 +1151,9 @@ export const useSession = defineStore('session', () => {
       const hit = fieldAt(o)
       if (hit) {
         const target = (r: Uint8Array): string => {
-          const slot = pedalTarget(r)
-          return slot === null ? 'Next slot' : slotLabel(slot)
+          const role = pedalRole(r)
+          if (role === 'own') return 'Normal function'
+          return role === null ? 'As in SYSTEM' : slotLabel(role)
         }
         const show = (r: Uint8Array): string =>
           unit[0] === PEDAL_OFFSETS[0] ? target(r) : unit.map((x) => r[x]).join(':')

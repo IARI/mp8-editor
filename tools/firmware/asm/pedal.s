@@ -1,4 +1,4 @@
-/* The foot switch with SYSTEM > Foot SW > Setup+. Fujitsu FR60; GNU as for fr30-elf.
+/* The foot switch where it changes setups (role.s decides that). Fujitsu FR60; GNU as for fr30-elf.
  *
  * Kawai's pedal handler (0xFBE67E) steps to the next setup on every press. This changes it:
  *

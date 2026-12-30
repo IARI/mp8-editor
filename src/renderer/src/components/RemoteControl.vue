@@ -65,9 +65,7 @@ async function run(action: RemoteAction): Promise<void> {
     <span v-if="error" class="error small" role="alert">{{ error }}</span>
     <span v-else-if="now" class="small" role="status">
       now <b class="mono">{{ slotLabel(now.slot) }}</b> {{ now.name }}
-      <span v-if="!now.pedalSteps" class="muted">
-        (SYSTEM → Foot SW is not on Setup+, so the pedal does something else)
-      </span>
+      <span v-if="!now.pedalSteps" class="muted"> (the pedal doesn’t change the setup there) </span>
     </span>
     <span v-if="unwritten" class="muted small"
       >The pedal leads to the stored setups, without your unwritten changes.</span

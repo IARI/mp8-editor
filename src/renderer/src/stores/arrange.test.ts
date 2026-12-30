@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { RECORD_SIZE, getName, parseDump, setName } from '@shared/mp8/sysex'
 import { SECTIONS, field } from '@shared/mp8/layout'
-import { pedalTarget, setPedalTarget } from '@shared/mp8/pedal'
+import { pedalRole, pedalTarget, setPedalRole } from '@shared/mp8/pedal'
 import { checkSongsFile } from '@shared/mp8/songs'
 import type { LibraryEntry } from '@shared/api'
 import { useArrange } from './arrange'
@@ -28,7 +28,7 @@ function makeStored(): Uint8Array[] {
     const template = i % 32 >= 16 && !own[i]
     setName(r, own[i] ?? (template ? `${(i % 4) + 1}CH MIDImaster` : `Setup ${i}`))
     r[VOL] = template ? 100 : i % 128
-    setPedalTarget(r, null)
+    setPedalRole(r, null)
     return r
   })
 }
@@ -119,11 +119,11 @@ describe('moving setups in the grid', () => {
   describe('swap', () => {
     it('changes places and lets every pedal follow its setup', async () => {
       const { session, arrange } = await setup((r) => {
-        setPedalTarget(r[7], 3) // from elsewhere
-        setPedalTarget(r[200], 40)
-        setPedalTarget(r[3], 40) // each other
-        setPedalTarget(r[40], 3)
-        setPedalTarget(r[41], 41) // not involved
+        setPedalRole(r[7], 3) // from elsewhere
+        setPedalRole(r[200], 40)
+        setPedalRole(r[3], 40) // each other
+        setPedalRole(r[40], 3)
+        setPedalRole(r[41], 41) // not involved
       })
       const plan = arrange.plan('swap', 3, 40)
       expect(plan.status).toBe('ok')
@@ -137,6 +137,13 @@ describe('moving setups in the grid', () => {
       expect([nameAt(session, 3), nameAt(session, 40)]).toEqual(['Setup 40', 'Setup 3'])
       expect([7, 200, 3, 40, 41].map((i) => targetOf(session, i))).toEqual([40, 3, 40, 3, 41])
       expect(pendingSlots(session)).toEqual([3, 7, 40, 200])
+    })
+
+    it('keeps the own pedal function of a setup', async () => {
+      const { session, arrange } = await setup((r) => setPedalRole(r[3], 'own'))
+      arrange.drop('swap', 3, 40)
+      const roles = [3, 40].map((i) => pedalRole(session.recordAt(i)))
+      expect(roles).toEqual([null, 'own'])
     })
 
     it('takes unwritten drafts along, and undo brings them back', async () => {
@@ -155,7 +162,7 @@ describe('moving setups in the grid', () => {
     })
 
     it('swapping back leaves nothing to write', async () => {
-      const { session, arrange } = await setup((r) => setPedalTarget(r[7], 3))
+      const { session, arrange } = await setup((r) => setPedalRole(r[7], 3))
       arrange.drop('swap', 3, 40)
       arrange.drop('swap', 40, 3)
       expect(session.pending).toHaveLength(0)
@@ -297,7 +304,7 @@ describe('moving setups in the grid', () => {
 
   describe('duplicate', () => {
     it('replaces a factory template without asking', async () => {
-      const { session, arrange } = await setup((r) => setPedalTarget(r[3], 9))
+      const { session, arrange } = await setup((r) => setPedalRole(r[3], 9))
       expect(arrange.plan('copy', 3, 20)).toMatchObject({ status: 'ok' })
       oneStep(session, () => arrange.drop('copy', 3, 20))
       expect(arrange.asking).toBeNull()
@@ -438,7 +445,7 @@ describe('moving setups in the grid', () => {
       arrange.drop('pedal', 40, 3)
       expect(targetOf(session, 40)).toBe(3)
       expect(arrange.feedback!.back).toBeUndefined()
-      expect(arrange.plan('pedal', 3, 40).title).toContain('next slot again')
+      expect(arrange.plan('pedal', 3, 40).title).toContain('what SYSTEM says again')
       arrange.drop('pedal', 3, 40)
       expect(targetOf(session, 3)).toBeNull()
     })

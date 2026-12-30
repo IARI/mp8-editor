@@ -87,12 +87,12 @@ const REPORT = hex(`
 
 /** Assembled from tools/firmware/asm/display.s, which explains it. */
 const DISPLAY = hex(`
-  9f8c00e155d406c0a810ef08a41c06c4c7f1aa14ef03b470920497209f8c00e1584206c4b434a41c06c09204b424a41c
-  06c09204a414979497200000000000008fc017819f8c00fb672a971c9f8c00e159fc06c0a800e2379f8c00e1585e06c0
-  a810e331d7cd8b48b078b4f8b418c7f082049f80000001b0af04b750a6089f8000750002a6089f8c00fb3d66971c9f89
-  00fee5f0c3e01690a419c0e20680a4181690a419a5f2e3fac20016909f8c00fb3d70971cc1049f8500fee5f0c1069f8c
-  00fb1686971c07818d039720000000000000000000000000000000000000000000000000000000000000000000000000
-  00000000000000000000000000000000
+  9f8c00e155d406c0a810ef08a41c06c4c7f1aa14ef03b470920497209f8c00e1584206c4b434a41c06c09204b424a41c06c0
+  9204a414979497200000000000008fc017819f8c00fb672a971c9f8c00e159fc06c0a800e2379f8c00fee800971ca800e231
+  d7cd8b48b078b4f8b418c7f082049f80000001b0af04b750a6089f8000750002a6089f8c00fb3d66971c9f8900fee5f0c3e0
+  1690a419c0e20680a4181690a419a5f2e3fac20016909f8c00fb3d70971cc1049f8500fee5f0c1069f8c00fb1686971c0781
+  8d03972000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+  000000000000
 `)
 
 /** Assembled from tools/firmware/asm/play.s, which explains it. */
@@ -102,6 +102,13 @@ const PLAY = hex(`
   00fb898c971c9f8c00e158428b80b05016c0a41c8b80b020c071821016c0a41cc031821816c89f8100e155869f8200e1
   53d69f83000001b0d0249f8100e15b8e9f8200e155889f83000001aed01a9f8400e155869f8c00fc0636971c9f8400e1
   53d69f8c00fba4dc971cc1849f8c00fb41f2971c9f8c00fb7e46971c07818d0397200610a4111620a412a5f3e3fa9720
+`)
+
+/** Assembled from tools/firmware/asm/role.s, which explains it. */
+const ROLE = hex(`
+  9f8c00e159fc06c0a800e2089f8c00e155d406c0a810ee0aa820e2069f8c00e1585e06c0a810e202c0009720c01097201781
+  8b529792c4018b4dc010820d9f8300fee870aa12e4068b829792aa12e502d7d7123002300781972000000000000000000000
+  00000000000000000000000000000000
 `)
 
 /** Assembled from tools/firmware/asm/restart.s, which explains it. */
@@ -123,7 +130,7 @@ const SETTINGS = hex(`
 `)
 
 /** Tells the editor what it can ask for: "MP8E", then a level (see FEATURES in memory.ts). */
-const FEATURES = Uint8Array.of(...text('MP8E'), 3)
+const FEATURES = Uint8Array.of(...text('MP8E'), 4)
 
 /** Where the code in pedal.s goes. */
 const PEDAL_AT = 0xfedd00
@@ -138,9 +145,9 @@ export const PATCHES: FirmwarePatch[] = [
     about:
       'The version screen shows Kawai’s number, then “Editor” and the number of our release, so you can tell which firmware is installed.',
     edits: [
-      { at: 0xfd1c70, from: text('     V2.15      '), to: text(' V2.15 Editor 6 ') },
+      { at: 0xfd1c70, from: text('     V2.15      '), to: text(' V2.15 Editor 7 ') },
       // The same screen for the other hardware variant, which only has room for 8 characters.
-      { at: 0xfd1c80, from: text(' V1.15 W'), to: text('V1.15 E6') }
+      { at: 0xfd1c80, from: text(' V1.15 W'), to: text('V1.15 E7') }
     ]
   },
   {
@@ -160,7 +167,7 @@ export const PATCHES: FirmwarePatch[] = [
     id: 'pedal',
     title: 'More from the foot switch',
     about:
-      'With SYSTEM > Foot SW > Setup+: the pedal goes to the setup chosen in the editor, or to the next slot without a choice, so setups can form a loop. A second press within 0.3 seconds is ignored. Holding it for a second goes back one part.',
+      'Where it changes setups: the pedal goes to the setup chosen in the editor, or to the next slot without a choice, so setups can form a loop. A second press within 0.3 seconds is ignored. Holding it for a second goes back one part.',
     edits: [
       // In the pedal handler: the foot switch went down, then the step to the next setup.
       { at: 0xfbe6b6, from: word(0xfb84da), to: word(PEDAL_AT + 0x20) },
@@ -170,6 +177,17 @@ export const PATCHES: FirmwarePatch[] = [
       { at: 0xfb0628, from: word(0xfe3868), to: word(PEDAL_AT + 0x148) },
       // Unused space.
       { at: PEDAL_AT, from: unused(PEDAL), to: PEDAL }
+    ]
+  },
+  {
+    id: 'role',
+    title: 'Each setup decides about the foot switch',
+    about:
+      'A setup can always lead to another one, or never change with the pedal, whatever SYSTEM > Foot SW says. Without a choice of its own, SYSTEM decides as before.',
+    edits: [
+      // In the pedal handler, instead of reading SYSTEM > Foot SW (ldi:32 #...,r12; call @r12).
+      { at: 0xfbe69a, from: hex('9f8c00e1585e06c0'), to: hex('9f8c00fee830971c') },
+      { at: 0xfee800, from: unused(ROLE), to: ROLE }
     ]
   },
   {
@@ -201,7 +219,7 @@ export const PATCHES: FirmwarePatch[] = [
   {
     id: 'display',
     title: 'The display shows the next setup',
-    about: 'With SYSTEM > Foot SW > Setup+, the second line shows where the pedal goes next.',
+    about: 'Where the pedal changes setups, the second line shows which one comes next.',
     edits: [
       // The main page in the table of pages.
       { at: 0xfd2874, from: word(0xfb672a), to: word(0xfee540) },

@@ -29,5 +29,6 @@ export const FOOT_SWITCH = 0xe1585e
  * 2: also store single setups, choose setups, foot switch by remote control.
  * 3: also buttons by remote control, reports of setup changes, next setup on the display, and
  *    playing setups that are not stored.
+ * 4: also setups that decide what the foot switch does.
  */
 export const FEATURES = 0xfed7f0

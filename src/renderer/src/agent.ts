@@ -21,7 +21,7 @@ import {
 } from '@shared/mp8/layout'
 import { applyBytes, applyField, parseHex, parseSlot, setupFromDump, toHex } from '@shared/mp8/edit'
 import { soundLabel } from '@shared/mp8/sounds'
-import { pedalTarget } from '@shared/mp8/pedal'
+import { pedalRole } from '@shared/mp8/pedal'
 import { chainOf } from '@shared/mp8/songs'
 import { useSession } from './stores/session'
 import { useSongs } from './stores/songs'
@@ -214,8 +214,9 @@ export function useAgentCommands(): (command: string, input: unknown) => Promise
       for (const s of wanted)
         for (const f of s.fields) {
           if (f.key === 'pedalHigh') {
-            const target = pedalTarget(record)
-            fields['global.pedalTarget'] = target === null ? 'next' : slotLabel(target)
+            const role = pedalRole(record)
+            fields['global.pedalTarget'] =
+              role === null ? 'system' : role === 'own' ? 'own' : slotLabel(role)
           }
           if (f.key === 'pedalHigh' || f.key === 'pedalLow') continue
           const raw = fieldValue(record, s, f)

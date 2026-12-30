@@ -37,6 +37,8 @@ class Piano extends EventEmitter implements ControlPort {
   /** Does not store what it is told to. */
   broken = false
   pedal: string[] = []
+  footSw = 1
+  panelMode = 1
   constructor(
     public mode: 'running' | 'updater' | null,
     private version = ' V2.15 Editor 5 ',
@@ -57,7 +59,9 @@ class Piano extends EventEmitter implements ControlPort {
       return this.level ? Uint8Array.of(...text('MP8E'), this.level) : new Uint8Array(5).fill(255)
     if (address === CURRENT_SLOT)
       return Uint8Array.of(this.slot >> 5, (this.slot >> 2) & 7, this.slot & 3)
-    if (address === PANEL_MODE || address === FOOT_SWITCH) return Uint8Array.of(1)
+    if (address === PANEL_MODE) return Uint8Array.of(this.panelMode)
+    if (address === FOOT_SWITCH) return Uint8Array.of(this.footSw)
+    if (address === EDIT_BUFFER + 78) return this.setups[this.slot].slice(78, 80)
     if (address === EDIT_BUFFER + 2) return this.setups[this.slot].slice(2, 16)
     const stored = this.setups.findIndex((_, slot) => setupAddress(slot) === address)
     if (stored >= 0) return this.setups[stored]
@@ -104,14 +108,16 @@ test('tells apart what the MP8 is doing', async () => {
     version: 'V2.15 Editor 5',
     automatic: true,
     remote: true,
-    reports: false
+    reports: false,
+    pedalRoles: false
   })
   assert.deepEqual(await control(new Piano('running', '     V2.15Z     ', 0)).identify(), {
     mode: 'running',
     version: 'V2.15Z',
     automatic: false,
     remote: false,
-    reports: false
+    reports: false,
+    pedalRoles: false
   })
   assert.equal((await control(new Piano('updater')).identify()).mode, 'updater')
   assert.equal((await control(new Piano(null)).identify()).mode, 'silent')
@@ -156,6 +162,28 @@ test('stores single setups and reads them back', async () => {
     /did not store 6-8-A/
   )
 }, 60_000)
+
+test('knows whether the pedal changes the setup', async () => {
+  const steps = async (level: number, footSw: number, byte: number, mode = 1): Promise<boolean> => {
+    const p = new Piano('running', ' V2.15 Editor 7 ', level)
+    p.footSw = footSw
+    p.panelMode = mode
+    p.setups[0][78] = byte
+    return (await control(p).panel()).pedalSteps
+  }
+  // Without a choice, a target, never.
+  assert.deepEqual(
+    [await steps(4, 0, 127), await steps(4, 0, 1), await steps(4, 0, 2)],
+    [false, true, false]
+  )
+  assert.deepEqual(
+    [await steps(4, 1, 127), await steps(4, 1, 1), await steps(4, 1, 2)],
+    [true, true, false]
+  )
+  // Older firmware and SOUND mode only know SYSTEM > Foot SW.
+  assert.deepEqual([await steps(3, 0, 1), await steps(3, 1, 2)], [false, true])
+  assert.deepEqual([await steps(4, 0, 1, 0), await steps(4, 1, 2, 0)], [false, true])
+})
 
 test('chooses setups and presses the foot switch', async () => {
   const p = new Piano('running')

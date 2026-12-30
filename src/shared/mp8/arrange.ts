@@ -2,7 +2,7 @@
  * Moving setups between slots. Pedal targets name slots, so everything that leads to a setup has to
  * follow it to its new place. Pure, like songs.ts: works out the new contents, changes nothing.
  */
-import { forSlot, pedalTarget, setPedalTarget } from './pedal'
+import { forSlot, pedalRole, pedalTarget, setPedalRole, type PedalRole } from './pedal'
 import {
   chainOf,
   contentOf,
@@ -31,7 +31,7 @@ function remap(record: Uint8Array, moved: ReadonlyMap<number, number>): Uint8Arr
   const to = moved.get(pedalTarget(record) ?? -1)
   if (to === undefined) return record
   const out = record.slice()
-  setPedalTarget(out, to)
+  setPedalRole(out, to)
   return out
 }
 
@@ -46,7 +46,7 @@ function remapState(
   for (const [id, s] of Object.entries(state.setups)) {
     const next = { ...s }
     if (homes && s.home !== null) next.home = moved.get(s.home) ?? s.home
-    if (s.pedal != null && moved.has(s.pedal)) next.pedal = moved.get(s.pedal)!
+    if (typeof s.pedal === 'number') next.pedal = moved.get(s.pedal) ?? s.pedal
     if (next.home !== s.home || next.pedal !== s.pedal) changed = true
     setups[id] = next
   }
@@ -199,19 +199,19 @@ function rebuild(
     if (!contents.has(id)) contents.set(id, data[id] ?? contentOf(prev, id, recordAt)!)
     return contents.get(id)!
   }
-  /** Where the pedal went from a setup's own slot, which a song may hide. */
-  const ownTarget = (id: string): number | null => {
+  /** What the pedal did in a setup's own slot, which a song may hide. */
+  const ownRole = (id: string): PedalRole => {
     const s = prev.setups[id]
-    const target =
+    const role =
       !s || (s.home !== null && !before.get(s.home)?.song)
-        ? pedalTarget(s ? recordAt(s.home!) : content(id))
+        ? pedalRole(s ? recordAt(s.home!) : content(id))
         : (s.pedal ?? null)
-    return target === null ? null : (moved.get(target) ?? target)
+    return typeof role === 'number' ? (moved.get(role) ?? role) : role
   }
   const setups = Object.fromEntries(
     Object.values(next.setups).map((s) => [
       s.id,
-      s.home === null ? s : { ...s, pedal: ownTarget(s.id) }
+      s.home === null ? s : { ...s, pedal: ownRole(s.id) }
     ])
   )
   const state = remapState({ ...next, setups }, moved, false)
@@ -223,7 +223,7 @@ function rebuild(
     const p = layout.get(slot)
     const record = !p
       ? remap(plain.get(slot) ?? recordAt(slot), moved)
-      : forSlot(content(p.setup), p.name, p.song ? (p.pedal ?? null) : ownTarget(p.setup))
+      : forSlot(content(p.setup), p.name, p.song ? (p.pedal ?? null) : ownRole(p.setup))
     if (diffOffsets(record, recordAt(slot)).length) records.set(slot, record)
     // What the slot gets back when the song leaves it: what was there, or else what it holds.
     if (p?.song && !owned.has(slot))
@@ -320,7 +320,7 @@ export function swapWithPart(
     // It is in no song any more, or its own slot is elsewhere: from now on it stands on its own.
     const { name, pedal } = all.setups[setup]
     const record = data[setup] ?? contentOf(state, setup, recordAt)!
-    plain.set(slot, forSlot(record, name, setup === id ? pedalTarget(record) : (pedal ?? null)))
+    plain.set(slot, forSlot(record, name, setup === id ? pedalRole(record) : (pedal ?? null)))
   }
   return rebuild(state, next, recordAt, data, plain, moved)
 }

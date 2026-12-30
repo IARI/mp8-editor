@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { slotLabel } from '@shared/mp8/sysex'
 import { chainOf, partName, type Song } from '@shared/mp8/songs'
+import { useFirmware } from '../stores/firmware'
 import { useFollow } from '../stores/follow'
 import { useSession } from '../stores/session'
 import { useSongs } from '../stores/songs'
@@ -11,6 +12,7 @@ import RemoteControl from './RemoteControl.vue'
 /** A song: its parts in playing order, and where they sit on the MP8. */
 const props = defineProps<{ song: Song }>()
 const session = useSession()
+const firmware = useFirmware()
 const follow = useFollow()
 const songs = useSongs()
 const ui = useUi()
@@ -140,7 +142,13 @@ const busy = computed(() => session.writing)
         @change="songs.rename(song.id, ($event.target as HTMLInputElement).value)"
       />
       <span class="muted small">
-        On the MP8, set <b>SYSTEM → Foot SW → Setup+</b> once, so the pedal steps to the next setup.
+        <template v-if="firmware.status.mp8?.pedalRoles">
+          The pedal steps through the parts, whatever SYSTEM → Foot SW says.
+        </template>
+        <template v-else>
+          On the MP8, set <b>SYSTEM → Foot SW → Setup+</b> once, so the pedal steps to the next
+          setup.
+        </template>
       </span>
       <span class="spacer" />
       <button class="btn small" :disabled="busy" @click="songs.remove(song.id)">Delete song</button>

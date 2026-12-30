@@ -1586,6 +1586,10 @@ g:has(> .bar[fill='transparent']) .bar-text {
   align-items: center;
   gap: 4px;
 }
+.pedal-target select {
+  width: 100%;
+  min-width: 0;
+}
 
 /* ---------------------------------------------------------------- pedal songs */
 .spacer {

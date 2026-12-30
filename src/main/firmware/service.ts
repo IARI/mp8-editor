@@ -46,7 +46,8 @@ const SILENT: Mp8Firmware = {
   version: null,
   automatic: false,
   remote: false,
-  reports: false
+  reports: false,
+  pedalRoles: false
 }
 /** Up to this many setups are faster one by one than all 256 at once. */
 const MAX_SINGLE = 6

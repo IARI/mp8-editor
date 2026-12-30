@@ -126,6 +126,8 @@ export interface Mp8Firmware {
    * setup that is not stored without leaving its slot.
    */
   reports: boolean
+  /** Setups can decide for themselves what the foot switch does. */
+  pedalRoles: boolean
 }
 
 /** What the MP8 is playing. */
@@ -135,7 +137,7 @@ export interface Mp8Panel {
   name: string
   /** In SOUND mode, `slot` is the setup that the SETUP button goes back to. */
   mode: 'setup' | 'sound'
-  /** SYSTEM > Foot SW is on Setup+, so the pedal changes setups. */
+  /** The pedal changes the setup now, by the setup's own choice or that of SYSTEM > Foot SW. */
   pedalSteps: boolean
 }
 

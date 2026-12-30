@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { RECORD_SIZE, getName, setName } from '@shared/mp8/sysex'
 import { SECTIONS, field } from '@shared/mp8/layout'
-import { pedalTarget } from '@shared/mp8/pedal'
+import { pedalRole, pedalTarget } from '@shared/mp8/pedal'
 import { checkSongsFile, type SongsFile } from '@shared/mp8/songs'
 import type { LibraryEntry } from '@shared/api'
 import { useSession } from './session'
@@ -140,19 +140,44 @@ describe('pedal songs', () => {
     const { session, songs } = await afrika()
     const targets = (): (number | null)[] =>
       [188, 189, 190].map((i) => pedalTarget(session.recordAt(i)))
-    expect(targets()).toEqual([null, null, null])
+    expect(targets()).toEqual([189, 190, null])
     songs.setGuard(songs.current!, true)
     songs.setLoop(songs.current!, true)
     // The first and last part are the same linked setup, but go to different places.
-    expect(targets()).toEqual([null, null, 188])
+    expect(targets()).toEqual([189, 190, 188])
     expect(session.layout.has(191)).toBe(false)
     session.openSlot(188)
     session.setField(INT1, field(INT1, 'volume'), 11)
     session.setPedal(189, 3) // the song decides
-    expect(targets()).toEqual([null, null, 188])
+    expect(targets()).toEqual([189, 190, 188])
     expect(session.changes).toHaveLength(1)
     songs.setLoop(songs.current!, false)
-    expect(targets()).toEqual([null, null, null])
+    expect(targets()).toEqual([189, 190, null])
+  })
+
+  it('leads through every part and the extra one, whatever SYSTEM says', async () => {
+    const { session, songs } = await afrika()
+    songs.setGuard(songs.current!, true)
+    // The last slot is the end of the song: from there on, SYSTEM decides.
+    const start = songs.current!.start!
+    const targets = [0, 1, 2, 3].map((i) => pedalTarget(session.recordAt(start + i)))
+    expect(targets).toEqual([start + 1, start + 2, start + 3, null])
+  })
+
+  it('gives a setup its own pedal function back after a song', async () => {
+    const { session, songs } = await setup()
+    session.setPedal(190, 'own')
+    const before = image(session)
+    songs.create(190)
+    songs.addSlot(songs.current!, 189)
+    songs.addSetup(songs.current!, songs.current!.steps[0])
+    const roles = [188, 189, 190].map((i) => pedalRole(session.recordAt(i)))
+    expect(roles).toEqual([189, 190, null])
+    // Also after a restart in between.
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(() => checkSongsFile(JSON.parse(file!))).not.toThrow()
+    songs.remove(songs.current!.id)
+    expect(image(session)).toEqual(before)
   })
 
   it('refuses a song that does not fit and leaves everything alone', async () => {

@@ -1,12 +1,12 @@
 /**
- * Pedal songs: a song is a sequence of setups that must sit in consecutive slots, because the
- * MP8's foot switch ("Setup+") can only step to the next slot. A setup that occurs more than once
+ * Pedal songs: a song is a sequence of setups that sit in consecutive slots, because with Kawai's
+ * firmware the foot switch ("Setup+") can only step to the next slot. A setup that occurs more than once
  * is stored in several slots; these copies are linked and always hold the same data, apart from
  * the name, which can carry the part number, and where the pedal goes next.
  *
  * Everything here is pure. State objects are treated as immutable.
  */
-import { forSlot, pedalTarget } from './pedal'
+import { forSlot, pedalRole, type PedalRole } from './pedal'
 import { NAME_LENGTH, RECORD_SIZE, SETUP_COUNT, getName } from './sysex'
 
 /** A setup used by at least one song. */
@@ -16,8 +16,8 @@ export interface LinkedSetup {
   name: string
   /** The slot it had before it joined a song, which it gets back afterwards. Null: variant. */
   home: number | null
-  /** Where the pedal went from that slot, while a song decides it instead. */
-  pedal?: number | null
+  /** What the pedal did in that slot, while a song decides it instead. */
+  pedal?: PedalRole
 }
 
 export interface Song {
@@ -69,7 +69,7 @@ export interface Placement {
   song?: string
   step?: number
   guard?: boolean
-  /** Slots of songs: where the pedal goes, null for the next slot. */
+  /** Slots of songs: where the pedal goes, null if the song ends here. */
   pedal?: number | null
 }
 
@@ -90,7 +90,8 @@ export function layoutOf(state: SongState): Map<number, Placement> {
   const out = new Map<number, Placement>()
   for (const song of state.songs) {
     if (song.start === null) continue
-    chainOf(song).forEach((setup, i) => {
+    const chain = chainOf(song)
+    chain.forEach((setup, i) => {
       const guard = i >= song.steps.length
       const step = guard ? song.steps.length - 1 : i
       out.set(song.start! + i, {
@@ -99,7 +100,8 @@ export function layoutOf(state: SongState): Map<number, Placement> {
         song: song.id,
         step,
         guard,
-        pedal: song.loop && step === song.steps.length - 1 ? song.start : null
+        // Named even though it is the next slot, so that it works whatever SYSTEM > Foot SW says.
+        pedal: i < chain.length - 1 ? song.start! + i + 1 : song.loop ? song.start : null
       })
     })
   }
@@ -245,26 +247,26 @@ export function planChange(
   for (const s of [...Object.values(next.setups), ...Object.values(prev.setups)])
     if (s.home !== null) homes.set(s.home, s)
 
-  // Outside of songs, a slot keeps the pedal target the user gave it, and gets it back afterwards.
-  const ownTarget = (slot: number): number | null =>
-    before.get(slot)?.song ? (homes.get(slot)?.pedal ?? null) : pedalTarget(recordAt(slot))
+  // Outside of songs, a slot keeps the pedal role the user gave it, and gets it back afterwards.
+  const ownRole = (slot: number): PedalRole =>
+    before.get(slot)?.song ? (homes.get(slot)?.pedal ?? null) : pedalRole(recordAt(slot))
   const setups = Object.fromEntries(
     Object.values(next.setups).map((s) => [
       s.id,
-      s.home === null ? s : { ...s, pedal: ownTarget(s.home) }
+      s.home === null ? s : { ...s, pedal: ownRole(s.home) }
     ])
   )
 
   const records = new Map<number, Uint8Array>()
   const backup: Record<number, number[]> = {}
   for (const [slot, p] of after) {
-    records.set(slot, forSlot(data(p.setup), p.name, p.song ? (p.pedal ?? null) : ownTarget(slot)))
+    records.set(slot, forSlot(data(p.setup), p.name, p.song ? (p.pedal ?? null) : ownRole(slot)))
     if (!homes.has(slot)) backup[slot] = prev.backup[slot] ?? Array.from(recordAt(slot))
   }
   for (const slot of before.keys()) {
     if (after.has(slot)) continue
     const own = homes.get(slot)
-    if (own) records.set(slot, forSlot(data(own.id), own.name, ownTarget(slot)))
+    if (own) records.set(slot, forSlot(data(own.id), own.name, ownRole(slot)))
     else if (prev.backup[slot]) records.set(slot, Uint8Array.from(prev.backup[slot]))
   }
   return { state: { ...next, setups, backup }, records }
@@ -291,7 +293,7 @@ export function checkSongsFile(raw: unknown): SongsFile {
   for (const [id, s] of Object.entries(f.state.setups)) {
     if (s.id !== id || typeof s.name !== 'string') fail('invalid setup')
     if (s.home !== null && !isSlot(s.home)) fail('invalid slot')
-    if (s.pedal != null && !isSlot(s.pedal)) fail('invalid pedal target')
+    if (s.pedal != null && s.pedal !== 'own' && !isSlot(s.pedal)) fail('invalid pedal target')
     if (!isRecord(f.records[id])) fail(`no data for "${s.name}"`)
   }
   for (const r of [...Object.values(f.state.backup), ...Object.values(f.meta.bases)])

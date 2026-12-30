@@ -125,7 +125,7 @@ describe('reading single setups from the MP8', () => {
     s.setPedal(5, 190)
     s.setPedal(190, 5)
     expect([pedalTarget(s.recordAt(5)), pedalTarget(s.recordAt(190))]).toEqual([190, 5])
-    expect(s.changes).toMatchObject([{ label: 'Pedal goes to', from: 'Next slot', to: '6-8-C' }])
+    expect(s.changes).toMatchObject([{ label: 'Foot switch', from: 'As in SYSTEM', to: '6-8-C' }])
     s.undo()
     s.undo()
     expect(s.pending).toHaveLength(0)

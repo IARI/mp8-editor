@@ -1,21 +1,22 @@
 /* Shows on the display where the foot switch goes next. Fujitsu FR60; GNU as for fr30-elf.
  *
  * In SETUP mode, Kawai's main page shows the name of the setup in the first line and leaves the
- * second one empty. With SYSTEM > Foot SW > Setup+, the second line now shows the next setup:
+ * second one empty. Where the foot switch changes the setup (role.s), it now shows the next one:
  *
  *    1 Afrika
  *   >2 Afrika Solo
  *
  * The setup being played (the edit buffer) can name the slot that comes next in two bytes that
  * Kawai doesn't use (127 in every factory setup):
- *   byte 78   slot / 128 (0 or 1); anything else: the next slot, as with Kawai's firmware
+ *   byte 78   slot / 128 (0 or 1); 2: the pedal does something else, see role.s;
+ *             anything else: the next slot, as with Kawai's firmware
  *   byte 79   slot % 128
  * Slots count from 0 (1-1-A) to 255 (8-8-D).
  */
         .equ    TARGET,   0xe155d4      /* edit buffer 0xE15586 + 78 */
         .equ    CURRENT,  0xe15842      /* bank, number, variation: one byte each, from 0 */
         .equ    MODE,     0xe159fc      /* 1: SETUP, 0: SOUND */
-        .equ    FOOT_SW,  0xe1585e      /* 1: Setup+ */
+        .equ    STEPS,    0xfee800      /* role.s: r0 = 1 if the pedal changes setups */
         .equ    STORED,   0x750000      /* 128 setups, then 128 more at 0x760000 */
         .equ    SIZE,     432
         .equ    PAGE,     0xfb672a      /* draws Kawai's main page */
@@ -63,10 +64,10 @@ page:   stm1    (r8,r9)
         ldub    @r12,r0
         cmp     #0,r0
         beq     9f
-        ldi:32  #FOOT_SW,r12
-        ldub    @r12,r0
-        cmp     #1,r0
-        bne     9f
+        ldi:32  #STEPS,r12
+        call    @r12
+        cmp     #0,r0
+        beq     9f
         call    next
         mov     r4,r8
         lsr     #7,r8

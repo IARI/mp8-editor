@@ -13,7 +13,7 @@ import {
   type FieldDef,
   type SectionDef
 } from './layout'
-import { setPedalTarget } from './pedal'
+import { setPedalRole, type PedalRole } from './pedal'
 import { SOUND_NAMES, soundAt, soundLabel } from './sounds'
 
 /** Writes a field and keeps its key range valid: one end pushed past the other drags it along. */
@@ -88,10 +88,18 @@ export function applyField(
   const [sectionId, key, ...rest] = path.split('.')
   if (!key || rest.length) throw new Error(`"${path}" is not a field: use "<section>.<key>"`)
   if (path === 'global.pedalTarget') {
-    const next = /^next/i.test(String(value))
-    const target = next ? null : parseSlot(value as string | number)
-    setPedalTarget(rec, target)
-    return { label: `Pedal goes to → ${target === null ? 'next slot' : slotLabel(target)}` }
+    const word = String(value).toLowerCase()
+    const role: PedalRole =
+      word === 'own' ? 'own' : /^(system|next)/.test(word) ? null : parseSlot(value as string)
+    setPedalRole(rec, role)
+    return {
+      label:
+        role === null
+          ? 'Pedal does what SYSTEM says'
+          : role === 'own'
+            ? 'Pedal never changes the setup'
+            : `Pedal goes to → ${slotLabel(role)}`
+    }
   }
   const section = sectionById(sectionId)
   const f = fieldOf(section, key)

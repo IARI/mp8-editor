@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { diffOffsets, getName, setName, slotLabel } from '@shared/mp8/sysex'
-import { pedalTarget, setPedalTarget } from '@shared/mp8/pedal'
+import { pedalTarget, setPedalRole } from '@shared/mp8/pedal'
 import { chainOf, findFits, layoutOf, type Song } from '@shared/mp8/songs'
 import {
   leadingTo,
@@ -220,7 +220,7 @@ export const useArrange = defineStore('arrange', () => {
     const record = session.recordAt(slot).slice()
     const place = session.layout.get(slot)
     if (place) setName(record, session.songs.setups[place.setup].name)
-    if (place?.song) setPedalTarget(record, null)
+    if (place?.song) setPedalRole(record, null)
     return record
   }
 
@@ -391,7 +391,7 @@ export const useArrange = defineStore('arrange', () => {
     const old = pedalTarget(session.recordAt(from))
     const lead = (target: number | null, done: string) => (): boolean => {
       const record = session.recordAt(from).slice()
-      setPedalTarget(record, target)
+      setPedalRole(record, target)
       const records = new Map([[from, record]])
       return session.arrange(done, { state: session.songs, records, moved: new Map() })
     }
@@ -399,10 +399,10 @@ export const useArrange = defineStore('arrange', () => {
       return {
         ...base,
         status: 'ok',
-        title: `Pedal goes from ${quote(from)} to the next slot again`,
+        title: `Pedal in ${quote(from)} does what SYSTEM says again`,
         notes: [`It leads to ${slotLabel(to)} now`],
-        done: `Pedal goes from ${quote(from)} to the next slot`,
-        run: lead(null, `${slotLabel(from)}: pedal goes to the next slot`)
+        done: `Pedal in ${quote(from)} does what SYSTEM says`,
+        run: lead(null, `${slotLabel(from)}: pedal does what SYSTEM says`)
       }
     const notes: string[] = []
     if (old !== null) notes.push(`Instead of ${slotLabel(old)} ${quote(old)}`)

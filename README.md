@@ -43,14 +43,18 @@ the setups over USB-MIDI, visualizes them and edits them live.
 - **Read single setups** (_Read from MP8_): fetches only the slots of the open setup, 0.2 s each.
   Writing uses the same to look for changes made on the MP8 meanwhile, and to check the result.
   Needs the MP8 Editor firmware (V2.15Y or later); Kawai's firmware can't be asked for anything.
-- **Pedal songs:** put setups into playing order and step through them with a foot switch (SYSTEM →
-  Foot SW → Setup+). The MP8 can only step to the next slot, so the app stores repeated setups
+- **Pedal songs:** put setups into playing order and step through them with a foot switch (before
+  V2.15 Editor 7, this needs SYSTEM → Foot SW → Setup+). Kawai's firmware can only step to the next
+  slot, so the app stores repeated setups
   several times, finds consecutive slots (it only takes over factory MIDI templates that exist more
   than once) and keeps the copies linked: one edit changes them all. Songs are saved in
   `Documents/MP8 Editor/songs.json`.
-- **Pedal loops:** with the MP8 Editor firmware (V2.15Z or later), _Pedal goes to_ sends the foot
-  switch to any setup instead of the next slot, e.g. back and forth between two. Songs can start
-  over after their last part. From V2.15 Editor 5 on, a second press within 0.3 s is ignored, and
+- **Foot switch per setup:** with V2.15 Editor 7 or later ([`role.s`](tools/firmware/asm/role.s)),
+  each setup decides: go to a certain setup, never change the setup (the pedal then sends its CC or
+  acts as the SW button), or do what SYSTEM → Foot SW says. Before (V2.15Z or later), only a target
+  counts, and only with Setup+.
+- **Pedal loops:** the foot switch can go to any setup, e.g. back and forth between two. Songs can
+  start over after their last part. From V2.15 Editor 5 on, a second press within 0.3 s is ignored, and
   holding the pedal for a second goes back one part (passing through the next one, as the MP8 only
   notices after a second that it is held). _Try on the MP8_ does the same from the editor.
 - **Apply changes to other setups:** a three-way merge carries the edits made to one setup over to
@@ -128,7 +132,7 @@ listed in [`patches.ts`](src/main/firmware/patches.ts). The result is the "MP8 E
   later), keeps them in `Documents/MP8 Editor/firmware/settings-*.bin`, and puts them into the
   firmware it sends. It can also store them on their own
   ([`settings.s`](tools/firmware/asm/settings.s)).
-- **Next setup on the display:** with Foot SW on Setup+, the second line of the main page shows where
+- **Next setup on the display:** where the pedal changes setups, the second line of the main page shows where
   the pedal goes next, e.g. `>2 Afrika Solo` ([`display.s`](tools/firmware/asm/display.s), from
   V2.15 Editor 6 on).
 - **Reports:** the MP8 can tell when it goes to another setup

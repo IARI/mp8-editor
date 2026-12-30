@@ -791,7 +791,7 @@ export const GLOBAL_SECTION: SectionDef = {
       ] as const
     ).map(([key, rel, max]): FieldDef => ({
       key,
-      label: 'Pedal goes to',
+      label: 'Foot switch',
       rel,
       min: 0,
       max,
@@ -799,7 +799,7 @@ export const GLOBAL_SECTION: SectionDef = {
       special: NOT_SET,
       group: 'pedals',
       confidence: 'verified',
-      hint: 'With SYSTEM > Foot SW > Setup+, the foot switch goes to this setup instead of the next slot. Needs the MP8 Editor firmware, V2.15Z or later.'
+      hint: 'Whether the foot switch changes the setup, and where it goes. Needs the MP8 Editor firmware: V2.15 Editor 7 or later for all choices; before, only a target counts, and only with SYSTEM > Foot SW > Setup+.'
     })),
     {
       key: 'leftPedal',
@@ -818,7 +818,7 @@ export const GLOBAL_SECTION: SectionDef = {
       label: 'SW button',
       rel: 58,
       min: 0,
-      max: 8,
+      max: 7,
       format: 'enum',
       options: [
         'Panel lock',
@@ -828,12 +828,11 @@ export const GLOBAL_SECTION: SectionDef = {
         'Wheel lock',
         'Foot switch lock',
         'Exp. pedal lock',
-        'Ext. seq. start/stop',
-        'Function 8'
+        'Ext. seq. start/stop'
       ],
       group: 'pedals',
-      confidence: 'inferred',
-      hint: 'Order taken from the manual chapter on the SW button; not confirmed value by value.'
+      confidence: 'verified',
+      hint: 'What the SW button on the panel does, and the foot switch, too, if its CC# is "SW button".'
     },
     {
       key: 'fnSw',

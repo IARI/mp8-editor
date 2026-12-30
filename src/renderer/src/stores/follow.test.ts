@@ -32,7 +32,8 @@ const EDITOR_6: Mp8Firmware = {
   version: 'V2.15 Editor 6',
   automatic: true,
   remote: true,
-  reports: true
+  reports: true,
+  pedalRoles: false
 }
 /** Only plays unwritten changes in SOUND mode, and doesn't tell what happens on its panel. */
 const EDITOR_5: Mp8Firmware = { ...EDITOR_6, version: 'V2.15 Editor 5', reports: false }
