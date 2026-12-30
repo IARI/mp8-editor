@@ -39,18 +39,18 @@ const both = (id: string, group: string, label: string, key = id): RowDef => ({
   ext: key
 })
 
-/** Shown at the top without a heading, so it can't be folded away. */
-const ALWAYS = 'Volume'
+/** At the top, and can't be folded away. */
+const ALWAYS = 'Mix'
 
 const ROWS: RowDef[] = [
   both('volume', ALWAYS, 'Volume (fader)'),
+  both('pan', ALWAYS, 'Pan'),
   { id: 'source', group: 'Source', label: 'Sound / program', int: 'sound', ext: 'program' },
   { id: 'channel', group: 'Source', label: 'MIDI channel', ext: 'channel' },
   both('keyLo', 'Range', 'Key low'),
   both('keyHi', 'Range', 'Key high'),
   both('transpose', 'Range', 'Transpose'),
   both('fineTune', 'Range', 'Fine tune'),
-  both('pan', 'Mix', 'Pan'),
   both('efxSw', 'Effect', 'Effect on'),
   { id: 'efxType', group: 'Effect', label: 'Type', int: 'efxType' },
   { id: 'efxRate', group: 'Effect', label: 'Rate (EfR)', int: 'efxRate' },
@@ -338,7 +338,11 @@ const gridStyle = computed(() => ({
     </div>
 
     <template v-for="grp in groups" :key="grp.name">
-      <button v-if="grp.name !== ALWAYS" class="m-group m-toggle" @click="toggleGroup(grp.name)">
+      <div v-if="grp.name === ALWAYS" class="m-group">
+        {{ grp.name }}
+        <span v-if="grp.changed" class="m-group-changed">{{ grp.changed }} changed</span>
+      </div>
+      <button v-else class="m-group m-toggle" @click="toggleGroup(grp.name)">
         {{ isCollapsed(grp.name) ? '▸' : '▾' }} {{ grp.name }}
         <span v-if="grp.changed" class="m-group-changed">{{ grp.changed }} changed</span>
       </button>
