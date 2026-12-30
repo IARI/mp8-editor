@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, reactive, ref } from 'vue'
+import { computed, onUnmounted, ref } from 'vue'
 import { useElementSize } from '@vueuse/core'
 import {
   GLOBAL_SECTION,
@@ -15,9 +15,9 @@ import { useUi } from '../stores/ui'
 import { zoneColor } from '../zoneColors'
 
 /**
- * Interactive key-range map: one lane per zone, internal part on top (filled), MIDI out below
- * (outlined). Drag a range's ends to change low/high, drag its middle to move it. With the link
- * on, internal and MIDI out move together while their ranges match.
+ * Interactive key-range map: one lane per zone. Drag a range's ends to change low/high, drag its
+ * middle to move it. A mirrored zone has one bar while its internal and MIDI-out ranges match,
+ * otherwise internal is on top (filled) and MIDI out below (outlined).
  */
 const session = useSession()
 const ui = useUi()
@@ -67,7 +67,8 @@ function noteAt(x: number, y = KEYS_H): number {
 
 const height = KEYS_H + GAP + 4 * LANE_H + 4
 
-const linked = reactive<Record<number, boolean>>({ 1: true, 2: true, 3: true, 4: true })
+/** A zone whose parts are dragged one by one; they must not join on the way. */
+const apart = ref<number | null>(null)
 
 const rec = computed(() => {
   void session.rev
@@ -90,15 +91,31 @@ const lanes = computed(() => {
   const ref = session.reference
   return [1, 2, 3, 4].map((z) => {
     const y = KEYS_H + GAP + (z - 1) * LANE_H
-    const parts = SECTIONS.filter((s) => s.zone === z).map((s) => {
+    const own = SECTIONS.filter((s) => s.zone === z)
+    const joined =
+      ui.isMirrored(z) &&
+      apart.value !== z &&
+      ['on', 'keyLo', 'keyHi'].every((k) => get(r, own[0], k) === get(r, own[1], k))
+    const visible = own.filter((s) => ui.showOff || get(r, s, 'on') === 1)
+    const shown = joined ? visible.slice(0, 1) : visible
+    const parts = shown.map((s) => {
+      const sections = joined ? own : [s]
       const lo = get(r, s, 'keyLo')
       const hi = get(r, s, 'keyHi')
       const on = get(r, s, 'on') === 1
-      const refLo = ref ? get(ref, s, 'keyLo') : lo
-      const refHi = ref ? get(ref, s, 'keyHi') : hi
-      const by = s.kind === 'internal' ? y + 2 : y + 3 + BAR_H
+      // The stored range; for a shared bar that of the part that changed.
+      const differs = (x: SectionDef): boolean =>
+        !!ref && (get(ref, x, 'keyLo') !== lo || get(ref, x, 'keyHi') !== hi)
+      const from = sections.find(differs) ?? s
+      const refLo = ref ? get(ref, from, 'keyLo') : lo
+      const refHi = ref ? get(ref, from, 'keyHi') : hi
+      const alone = shown.length === 1
+      const by = alone || s.kind === 'internal' ? y + 2 : y + 3 + BAR_H
       return {
         s,
+        sections,
+        h: alone ? 2 * BAR_H + 1 : BAR_H,
+        name: joined ? 'INT + MIDI' : s.kind === 'internal' ? 'INT' : 'MIDI',
         lo,
         hi,
         on,
@@ -137,21 +154,23 @@ function svgPoint(e: PointerEvent): { x: number; y: number } {
   return { x: e.clientX - r.left, y: e.clientY - r.top }
 }
 
-function onBarDown(e: PointerEvent, zone: number, s: SectionDef, x: number, w: number): void {
+type Bar = (typeof lanes.value)[number]['parts'][number]
+
+function onBarDown(e: PointerEvent, zone: number, bar: Bar): void {
+  const { x, w, lo, hi } = bar
   if (e.button !== 0) return
   e.stopPropagation()
   const p = svgPoint(e)
-  const lo = get(rec.value, s, 'keyLo')
-  const hi = get(rec.value, s, 'keyHi')
   const mode = p.x - x < EDGE ? 'lo' : x + w - p.x < EDGE ? 'hi' : 'move'
-  const other = SECTIONS.find((o) => o.zone === zone && o !== s)!
-  const together =
-    linked[zone] !== e.altKey &&
-    get(rec.value, other, 'keyLo') === lo &&
-    get(rec.value, other, 'keyHi') === hi
+  // Alt takes one part out of a shared bar: internal in the upper half, MIDI out in the lower.
+  const sections =
+    e.altKey && bar.sections.length === 2
+      ? [bar.sections[p.y > bar.y + bar.h / 2 ? 1 : 0]]
+      : bar.sections
+  if (sections.length === 1) apart.value = zone
   drag = {
     zone,
-    sections: together ? [s, other] : [s],
+    sections,
     mode,
     startNote: noteAt(p.x),
     lo,
@@ -196,6 +215,7 @@ function onMove(e: PointerEvent): void {
 function onUp(): void {
   stopPlaying()
   drag = null
+  apart.value = null
   dragging.value = null
 }
 
@@ -249,8 +269,10 @@ const playHint = computed(() =>
 function selectZone(z: number): void {
   session.setField(GLOBAL_SECTION, field(GLOBAL_SECTION, 'selectedZone'), z - 1)
 }
-/** Double-click a bar: flips that part by changing the zone's mode / on state. */
-function toggle(s: SectionDef): void {
+/** Double-click a bar: flips what it stands for by changing the zone's mode / on state. */
+function toggle(bar: Bar): void {
+  const s = bar.s
+  if (bar.sections.length === 2) return session.setZone(s.zone, { on: bar.on ? 0 : 1 })
   const int = SECTIONS[s.zone - 1]
   const ext = SECTIONS[s.zone + 3]
   let i = get(rec.value, int, 'on') === 1
@@ -350,14 +372,14 @@ const cursor = (e: PointerEvent, x: number, w: number): void => {
           :x="LABEL_W - 18"
           :y="lane.y + LANE_H / 2 + 5"
           class="link-icon"
-          :class="{ on: linked[lane.z] }"
-          @click="linked[lane.z] = !linked[lane.z]"
+          :class="{ on: ui.isMirrored(lane.z) }"
+          @click="ui.toggleMirror(lane.z)"
         >
           <title>
             {{
-              linked[lane.z]
-                ? 'Linked: internal and MIDI out ranges move together while they match (Alt to override)'
-                : 'Unlinked: parts move separately'
+              ui.isMirrored(lane.z)
+                ? 'Mirrored: INT and MIDI are edited together while they match (Alt+drag for one of them)'
+                : 'INT and MIDI are edited separately'
             }}
           </title>
           ⛓
@@ -368,7 +390,7 @@ const cursor = (e: PointerEvent, x: number, w: number): void => {
             :x="p.ghost.x"
             :y="p.y"
             :width="p.ghost.w"
-            :height="BAR_H"
+            :height="p.h"
             rx="3"
             class="ghost"
           />
@@ -376,33 +398,33 @@ const cursor = (e: PointerEvent, x: number, w: number): void => {
             :x="p.x"
             :y="p.y"
             :width="Math.max(p.w, 4)"
-            :height="BAR_H"
+            :height="p.h"
             rx="3"
             class="bar"
             :fill="p.s.kind === 'internal' ? lane.color : 'transparent'"
             :stroke="lane.color"
             :stroke-width="p.s.kind === 'internal' ? 0 : 1.5"
             :stroke-dasharray="p.s.kind === 'external' ? '4 2' : undefined"
-            @pointerdown="(e) => onBarDown(e, lane.z, p.s, p.x, p.w)"
+            @pointerdown="(e) => onBarDown(e, lane.z, p)"
             @pointermove="(e) => cursor(e, p.x, p.w)"
-            @dblclick="toggle(p.s)"
+            @dblclick="toggle(p)"
           >
             <title>
-              {{ p.s.label }} {{ p.text }}{{ p.on ? '' : ' (off)' }}. Drag the ends or the middle;
-              double-click toggles on/off.
+              Zone {{ lane.z }} {{ p.name }} {{ p.text }}{{ p.on ? '' : ' (off)' }}. Drag the ends
+              or the middle; double-click toggles on/off.
             </title>
           </rect>
-          <rect :x="p.x" :y="p.y" :width="3" :height="BAR_H" class="handle" :fill="lane.color" />
+          <rect :x="p.x" :y="p.y" :width="3" :height="p.h" class="handle" :fill="lane.color" />
           <rect
             :x="p.x + p.w - 3"
             :y="p.y"
             :width="3"
-            :height="BAR_H"
+            :height="p.h"
             class="handle"
             :fill="lane.color"
           />
-          <text :x="p.x + 6" :y="p.y + BAR_H - 2" class="bar-text">
-            {{ p.s.kind === 'internal' ? 'INT' : 'MIDI' }} {{ p.text }}{{ p.on ? '' : ' · off' }}
+          <text :x="p.x + 6" :y="p.y + p.h / 2 + 3.5" class="bar-text">
+            {{ p.name }} {{ p.text }}{{ p.on ? '' : ' · off' }}
           </text>
         </g>
       </g>

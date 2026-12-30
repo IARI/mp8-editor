@@ -14,12 +14,15 @@ the setups over USB-MIDI, visualizes them and edits them live.
 - Auto-detects the MP8 (shown as `USB-MIDI` on Windows) and reconnects when it is switched on.
 - Saves every dump the MP8 sends to `Documents/MP8 Editor/dumps` immediately. Files are never
   overwritten. The History list tells received dumps apart from files the app wrote.
-- **Zone matrix:** every parameter as a row and every zone part (internal / MIDI out) as a column,
-  with controls that suit each value: drag/type/arrow-key number cells, centred pan, bend stepper,
-  note cells (`C4`, `f#5`), MIDI channel with clash warning, GM program search plus bank
-  `MSB:LSB`, and internal sound picker. Changed values are highlighted against the stored setup.
-- **Interactive keyboard map:** drag the ends or the middle of a zone range; internal and MIDI out
-  move together while they match. With a note cell focused, click a key or play the MP8 to set it.
+- **Zone editor:** every parameter as a row and every zone as a column. INT and MIDI share one control
+  while they match and split in place when they differ (≠ matches them); Alt+drag changes one side,
+  the chain in the zone header separates them. Whatever is off stays out of sight without moving
+  the rest, and folded groups sum up what they hold. The controls suit each value:
+  drag/type/arrow-key number cells, centred pan, bend stepper, note cells (`C4`, `f#5`), MIDI channel
+  with clash warning, GM program search plus bank `MSB:LSB`, and internal sound picker. Changed values
+  are highlighted against the stored setup.
+- **Interactive keyboard map:** drag the ends or the middle of a zone range; a mirrored zone has
+  one bar while INT and MIDI match. With a note cell focused, click a key or play the MP8 to set it.
 - **Playable:** click the keys to play the MP8 with its current setup (lower on a key is louder,
   slide to glide).
 - **Arranging setups:** drag a slot onto another to swap them, with Shift to duplicate it, with Ctrl

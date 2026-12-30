@@ -800,87 +800,191 @@ g:has(> .bar[fill='transparent']) .bar-text {
 /* ---------------------------------------------------------------- zone matrix */
 .matrix {
   display: grid;
-  gap: 2px 4px;
+  grid-template-columns: 112px repeat(4, minmax(150px, 1fr));
+  gap: 2px 14px;
   align-items: center;
-}
-.m-corner {
-  grid-row: span 1;
 }
 .m-zone {
-  text-align: center;
-  font-weight: 700;
-  padding: 6px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px 0 0;
   border-radius: 6px 6px 0 0;
   border-bottom: 3px solid var(--zc);
-  color: var(--zc);
-  cursor: pointer;
-  background: color-mix(in srgb, var(--zc) 6%, transparent);
+  background: color-mix(in srgb, var(--zc) 5%, transparent);
 }
 .m-zone.selected {
-  background: color-mix(in srgb, var(--zc) 18%, transparent);
+  background: color-mix(in srgb, var(--zc) 20%, transparent);
 }
-.sel-mark {
-  font-size: 10px;
-  font-weight: 600;
-  margin-left: 6px;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: var(--zc);
-  color: #111;
+.m-zone.off {
+  border-color: color-mix(in srgb, var(--zc) 35%, transparent);
 }
-.m-sub {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 4px 6px;
-  font-size: 11px;
-  color: var(--muted);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-}
-.m-sub.off span {
-  opacity: 0.5;
-}
-.onoff {
-  font-size: 10px;
-  font-weight: 700;
-  padding: 2px 8px;
-  border-radius: 999px;
-  border: 1px solid var(--line);
-  background: var(--panel);
-  color: var(--muted);
-  cursor: pointer;
-}
-.onoff.on {
-  background: color-mix(in srgb, var(--zc) 75%, #000);
-  border-color: var(--zc);
-  color: #111;
-}
-.onoff.changed {
-  box-shadow: 0 0 0 2px var(--changed);
-}
-.m-group {
-  grid-column: 1 / -1;
-  margin-top: 10px;
-  padding: 2px 0;
-  font-size: 11px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--muted);
-  border-bottom: 1px solid var(--line);
-}
-.m-toggle {
+.m-zone-name {
+  flex: 1;
+  padding: 7px 8px;
   text-align: left;
+  font-weight: 700;
+  color: var(--zc);
   background: none;
   border: 0;
-  border-bottom: 1px solid var(--line);
   cursor: pointer;
+}
+.m-zone.off .m-zone-name {
+  color: var(--muted);
+}
+.switch {
+  position: relative;
+  flex: none;
+  width: 30px;
+  height: 17px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  cursor: pointer;
+}
+.switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.switch.on {
+  background: var(--zc);
+  border-color: var(--zc);
+}
+.switch.on::after {
+  left: 15px;
+  background: #111;
+}
+.switch.changed,
+.part-button.changed {
+  box-shadow: 0 0 0 2px var(--changed);
+}
+/* The same halves for the INT/MIDI buttons and the cells below them. */
+.m-parts,
+.z-cell.split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 22px minmax(0, 1fr);
+  align-items: center;
+}
+.m-parts > *,
+.z-cell.split > .z-part {
+  grid-row: 1;
+  grid-column: 1;
+}
+.m-parts > .right,
+.z-cell.split > .z-part.right {
+  grid-column: 3;
+}
+.m-parts {
+  padding: 5px 0 4px;
+}
+.m-parts.off {
+  opacity: 0.45;
+}
+.part-button {
+  height: 24px;
+  padding: 0;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  background: none;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  cursor: pointer;
+}
+.part-button.on {
+  color: var(--text);
+  background: color-mix(in srgb, var(--zc) 24%, transparent);
+  border-color: color-mix(in srgb, var(--zc) 55%, transparent);
+}
+.part-button[aria-disabled='true'] {
+  cursor: default;
+}
+.m-parts > .mirror-button,
+.z-cell > .z-differs {
+  grid-row: 1;
+  grid-column: 2;
+}
+.mirror-button,
+.z-differs {
+  display: grid;
+  place-items: center;
+  height: 24px;
+  padding: 0;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.mirror-button {
+  color: var(--muted);
+}
+.mirror-button.on {
+  color: var(--zc);
+}
+.mirror-button:disabled {
+  opacity: 0.25;
+  cursor: default;
+}
+.mirror-button svg {
+  width: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+}
+.z-differs {
+  font-weight: 700;
+  color: var(--changed);
+}
+.matrix button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.m-line {
+  grid-column: 1 / -1;
+  margin-top: 5px;
+  border-top: 1px solid var(--line);
+}
+.m-group {
+  min-width: 0;
+  height: 28px;
+  padding: 0;
+  text-align: left;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 600;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.m-group.wide {
+  grid-column: 1 / -1;
+}
+.m-summary {
+  display: flex;
+  justify-content: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.m-summary span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.m-summary b {
+  color: var(--changed);
 }
 .m-label {
   color: var(--muted);
   font-size: 12px;
-  padding-right: 8px;
 }
 .mono {
   font-family: ui-monospace, monospace;
@@ -890,21 +994,65 @@ g:has(> .bar[fill='transparent']) .bar-text {
   min-width: 0;
   padding: 1px 0;
 }
-.m-cell.off {
+.matrix .m-cell {
+  /* The controls take the colour of their zone. */
+  --accent: var(--zc);
+  height: 28px;
+}
+.z-cell {
+  position: relative;
+}
+.z-part {
+  min-width: 0;
+}
+.z-part.off {
   opacity: 0.45;
 }
-.m-cell.off:hover,
-.m-cell.off:focus-within {
+.z-part.off:hover,
+.z-part.off:focus-within {
   opacity: 0.85;
 }
-.m-na {
-  color: #444;
-  display: block;
-  text-align: center;
+.z-match {
+  position: absolute;
+  z-index: 4;
+  top: 28px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: grid;
+  gap: 4px;
+  padding: 6px;
+  white-space: nowrap;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  box-shadow: 0 10px 30px #000a;
+}
+.matrix .enum-select {
+  appearance: none;
+  padding: 0 16px;
+  text-align-last: center;
+  background: var(--panel)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none' stroke='%238a8f98' stroke-width='1.5'%3E%3Cpath d='M1 1l4 4 4-4'/%3E%3C/svg%3E")
+    no-repeat right 6px center;
+}
+/* A value that does nothing special has no box until it is used. */
+.matrix
+  .neutral:not(:hover, :focus-within)
+  :is(.scrub, .note-cell, .stepper, .enum-select, .enum-toggle) {
+  border-color: transparent;
+  background: none;
+  color: var(--muted);
+}
+.neutral:not(:hover, :focus-within) :is(.scrub-fill, .stepper button) {
+  opacity: 0;
+}
+.neutral:not(:hover, :focus-within) .scrub.centered::before {
+  display: none;
 }
 
 /* controls */
 .scrub {
+  user-select: none;
   position: relative;
   height: 26px;
   border-radius: 5px;
@@ -1368,17 +1516,6 @@ g:has(> .bar[fill='transparent']) .bar-text {
 }
 
 /* ---------------------------------------------------------------- full parameter set */
-.m-zonestate {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 2px 0 4px;
-}
-.seg.small button {
-  font-size: 10px;
-  padding: 2px 7px;
-}
 .seg button.changed {
   box-shadow: inset 0 0 0 2px var(--changed);
 }

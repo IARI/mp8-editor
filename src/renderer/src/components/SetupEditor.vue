@@ -105,6 +105,14 @@ function snapshot(): void {
             </option>
           </select>
         </label>
+        <label
+          v-if="ui.tab === 'matrix'"
+          class="toggle small"
+          title="Show the settings of zones and zone parts that are switched off, dimmed"
+        >
+          <input v-model="ui.showOff" type="checkbox" />
+          <span>Show what is off</span>
+        </label>
         <label class="toggle small" title="Show only rows with changes">
           <input v-model="ui.diffOnly" type="checkbox" />
           <span>Changes only</span>

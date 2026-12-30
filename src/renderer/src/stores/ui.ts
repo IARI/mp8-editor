@@ -14,8 +14,16 @@ export const useUi = defineStore('ui', () => {
   /** The song shown above the setup editor. */
   const songId = ref<string | null>(null)
   const tab = ref<'matrix' | 'bytes'>('matrix')
-  /** Which halves of each zone the matrix shows. */
-  const parts = ref<'both' | 'internal' | 'external'>('both')
+  /** Also show zones and zone parts that are switched off (persisted). */
+  const showOff = useLocalStorage('mp8.showOff', false)
+  /** Zones whose INT and MIDI settings are edited separately (persisted). */
+  const separate = useLocalStorage<number[]>('mp8.separateZones', [])
+  const isMirrored = (zone: number): boolean => !separate.value.includes(zone)
+  function toggleMirror(zone: number): void {
+    separate.value = isMirrored(zone)
+      ? [...separate.value, zone]
+      : separate.value.filter((z) => z !== zone)
+  }
   const diffOnly = ref(false)
   const showUndecoded = ref(false)
   /** Matrix groups the user folded away (persisted). */
@@ -41,7 +49,9 @@ export const useUi = defineStore('ui', () => {
     pickSetup,
     songId,
     tab,
-    parts,
+    showOff,
+    isMirrored,
+    toggleMirror,
     diffOnly,
     showUndecoded,
     collapsed,

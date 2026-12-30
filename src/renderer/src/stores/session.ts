@@ -25,6 +25,7 @@ import {
   type SectionDef
 } from '@shared/mp8/layout'
 import { writeLinkedField } from '@shared/mp8/edit'
+import { sectionOf, writeMirrored, type Part } from '@shared/mp8/mirror'
 import { mergeSetup, type ConflictChoice } from '@shared/mp8/merge'
 import {
   checkSongsFile,
@@ -482,6 +483,19 @@ export const useSession = defineStore('session', () => {
       `${fieldLabel(section, f)} → ${formatValue(f, value)}`,
       (rec) => writeLinkedField(rec, section, f, value),
       `${key}:${section.id}:${f.key}`
+    )
+  }
+
+  /** Sets a field of a zone's internal and MIDI-out part as one step; `value` is meant for `part`. */
+  function setMirrored(z: number, part: Part, fieldKey: string, value: number): void {
+    const key = currentKey.value
+    if (!key) return
+    const f = fieldOf(sectionOf(z, part), fieldKey)
+    edit(
+      key,
+      `Zone ${z} · ${f.label} → ${formatValue(f, value)}`,
+      (rec) => writeMirrored(rec, z, part, fieldKey, value),
+      `${key}:zone${z}:${fieldKey}`
     )
   }
 
@@ -1220,6 +1234,7 @@ export const useSession = defineStore('session', () => {
     undo,
     redo,
     setField,
+    setMirrored,
     setBytes,
     setByte,
     setName,
