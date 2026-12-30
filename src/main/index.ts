@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, screen, shell } from 'electron'
 import { join } from 'path'
 import { readFile, rename, writeFile } from 'fs/promises'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
@@ -8,6 +8,7 @@ import { FirmwareService } from './firmware/service'
 import { MemoryReader } from './memoryReader'
 import { MidiLog } from './midiLog'
 import { startAgentServer } from './agent'
+import { loadWindowState, keepWindowState } from './windowState'
 import type {
   FirmwareId,
   FlashOptions,
@@ -31,6 +32,7 @@ const library = new Library(join(dataDir, 'dumps'))
 const firmware = new FirmwareService(join(dataDir, 'firmware'), midi, reader)
 const songsFile = join(dataDir, 'songs.json')
 const settingsFile = join(app.getPath('userData'), 'midi-ports.json')
+const windowFile = join(app.getPath('userData'), 'window.json')
 
 let mainWindow: BrowserWindow | null = null
 
@@ -52,6 +54,10 @@ async function selectPorts(input: string | null, output: string | null): Promise
 }
 
 function createWindow(): void {
+  const last = loadWindowState(
+    windowFile,
+    screen.getAllDisplays().map((d) => d.workArea)
+  )
   mainWindow = new BrowserWindow({
     width: 1600,
     height: 960,
@@ -66,7 +72,11 @@ function createWindow(): void {
       sandbox: false
     }
   })
-  mainWindow.on('ready-to-show', () => mainWindow?.show())
+  keepWindowState(mainWindow, windowFile, last)
+  mainWindow.on('ready-to-show', () => {
+    if (last?.maximized) mainWindow?.maximize()
+    mainWindow?.show()
+  })
   // Dev aid: MP8_SCREENSHOT=<path.png> captures the window a few seconds after loading.
   const shot = process.env['MP8_SCREENSHOT']
   if (is.dev && shot)
