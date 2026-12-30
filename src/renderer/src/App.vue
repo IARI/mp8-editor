@@ -23,6 +23,7 @@ import { useSongs } from './stores/songs'
 import { useTransfer } from './stores/transfer'
 import { useUi } from './stores/ui'
 import { useAgentCommands } from './agent'
+import { requestWrite } from './requestWrite'
 
 const session = useSession()
 const songs = useSongs()
@@ -137,6 +138,9 @@ function onKey(e: KeyboardEvent): void {
   if (k === 'p') {
     e.preventDefault()
     ui.dialog = ui.dialog === 'quickOpen' ? null : 'quickOpen'
+  } else if (k === 's' && !e.altKey) {
+    e.preventDefault()
+    if (!e.repeat) void requestWrite(e.shiftKey)
   } else if (isTextField(e.target)) return
   else if (k === 'z' && !e.shiftKey) {
     e.preventDefault()

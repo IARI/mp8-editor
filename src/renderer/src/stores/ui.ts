@@ -9,6 +9,8 @@ export const useUi = defineStore('ui', () => {
   /** Focused note cell: clicking a key or playing a note on the MP8 sets it. */
   const noteTarget = ref<{ id: string; set: (note: number) => void } | null>(null)
   const dialog = ref<Dialog>(null)
+  /** The write dialog starts by itself (Ctrl+Shift+S). It takes this back when it opens. */
+  const writeDirectly = ref(false)
   /** Go to setup (Ctrl+P) hands the chosen slot to this instead of opening it. */
   const pickSetup = ref<((slot: number) => void) | null>(null)
   /** The song shown above the setup editor. */
@@ -46,6 +48,7 @@ export const useUi = defineStore('ui', () => {
   return {
     noteTarget,
     dialog,
+    writeDirectly,
     pickSetup,
     songId,
     tab,

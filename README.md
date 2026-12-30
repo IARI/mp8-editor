@@ -67,6 +67,8 @@ the setups over USB-MIDI, visualizes them and edits them live.
   firmware, Kawai's original 2.15 or a firmware file of your choice. From V2.15 Editor 4 on, updates run by
   themselves, including update mode, restart and check; before that, the editor guides through them.
   The system settings are saved and kept. See [Custom firmware](#custom-firmware).
+- Ctrl+S opens the write dialog (Enter confirms), Ctrl+Shift+S writes right away. It still asks if a
+  slot was changed on the MP8 meanwhile.
 - Ctrl+P quick switcher, raw byte inspector and an "undecoded bytes" view for working out the rest.
 
 ## What we know about the MP8's SysEx

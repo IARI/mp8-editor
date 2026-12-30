@@ -48,6 +48,11 @@ export const useTransfer = defineStore('transfer', () => {
     })
   }
 
+  /** A short message below the top bar. */
+  function tell(label: string, ok = true): void {
+    flash.value = { label, ok, at: Date.now() }
+  }
+
   function expect(kind: ExpectKind, purpose = ''): void {
     expecting.value = { kind, since: Date.now(), purpose }
     tick(true)
@@ -99,5 +104,5 @@ export const useTransfer = defineStore('transfer', () => {
     return null
   })
 
-  return { send, expecting, flash, bar, bind, expect, cancelExpect, received }
+  return { send, expecting, flash, bar, bind, expect, cancelExpect, received, tell }
 })

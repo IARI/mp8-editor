@@ -165,7 +165,7 @@ watch(flash, (f) => {
       <button
         class="btn primary"
         :disabled="!session.pending.length || busy"
-        title="Store the changed setups in their slots on the MP8"
+        title="Store the changed setups in their slots on the MP8 (Ctrl+S; Ctrl+Shift+S does it without asking)"
         @click="ui.dialog = 'write'"
       >
         {{

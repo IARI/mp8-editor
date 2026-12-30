@@ -1,17 +1,19 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { diffOffsets, getName, slotLabel } from '@shared/mp8/sysex'
 import { offsetLabel } from '@shared/mp8/layout'
 import Modal from './Modal.vue'
 import { useSession } from '../stores/session'
 import { useUi } from '../stores/ui'
 import { useFirmware } from '../stores/firmware'
+import { useTransfer } from '../stores/transfer'
 import { errorText, useMidiStatus } from '../queries'
 
 const session = useSession()
 const ui = useUi()
 const status = useMidiStatus()
 const firmware = useFirmware()
+const transfer = useTransfer()
 /** Kawai's firmware only accepts all setups at once. */
 const remote = computed(() => !!firmware.status.mp8?.remote)
 
@@ -57,6 +59,13 @@ function toggle(slot: number): void {
 /** Whether the slots were compared with the MP8 before writing, and read back afterwards. */
 const checked = ref<'busy' | 'yes' | 'no'>('busy')
 const verified = ref<'busy' | 'yes' | 'no' | number[]>('busy')
+/** Ctrl+Shift+S: write without asking, unless the MP8 has changes that would be lost. */
+const direct = ref(ui.writeDirectly)
+ui.writeDirectly = false
+const writeButton = ref<HTMLButtonElement | null>(null)
+let closed = false
+onUnmounted(() => (closed = true))
+
 onMounted(async () => {
   try {
     await session.readSlots(session.pending.map((d) => d.slot!))
@@ -64,6 +73,16 @@ onMounted(async () => {
   } catch {
     checked.value = 'no' // e.g. Kawai's firmware, which can't be asked
   }
+  if (closed) return
+  if (direct.value && !rows.value.length) {
+    transfer.tell('Nothing to write: the MP8 has it all')
+    return close()
+  }
+  const conflict = rows.value.some((r) => r.conflict) || session.mp8Edits.length > 0
+  if (direct.value && !conflict && status.value.output) return write()
+  direct.value = false
+  await nextTick()
+  writeButton.value?.focus() // Enter confirms
 })
 
 async function write(): Promise<void> {
@@ -75,6 +94,7 @@ async function write(): Promise<void> {
     if (single) {
       checked.value = 'yes'
       verified.value = 'yes' // read back while writing
+      closeIfDirect()
     } else if (checked.value === 'yes') void verify()
   } catch (e) {
     error.value = errorText(e)
@@ -87,6 +107,7 @@ async function verify(): Promise<void> {
     try {
       const wrong = await session.readSlots(written.value, true)
       verified.value = wrong.length ? wrong : 'yes'
+      if (!wrong.length) closeIfDirect()
       return
     } catch {
       verified.value = 'no'
@@ -94,6 +115,12 @@ async function verify(): Promise<void> {
       if (i < 3) verified.value = 'busy'
     }
   }
+}
+/** All is well, so there is nothing to read or click. */
+function closeIfDirect(): void {
+  if (!direct.value || closed) return
+  transfer.tell(`Stored on the MP8: ${written.value.map(slotLabel).join(', ')}`)
+  close()
 }
 function close(): void {
   if (phase.value !== 'writing') ui.dialog = null
@@ -200,8 +227,9 @@ function close(): void {
       <template v-if="phase === 'review'">
         <button class="btn" @click="close">Cancel</button>
         <button
+          ref="writeButton"
           class="btn primary"
-          :disabled="!selected.length || !status.output || checked === 'busy'"
+          :disabled="direct || !selected.length || !status.output || checked === 'busy'"
           @click="write"
         >
           Write {{ selected.length }} {{ selected.length === 1 ? 'setup' : 'setups' }}
