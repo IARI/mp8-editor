@@ -10,3 +10,6 @@ captures/
 *.syx
 .review/
 .idea/
+
+# screenshots and other temporary files of tools that run in this folder
+state/
